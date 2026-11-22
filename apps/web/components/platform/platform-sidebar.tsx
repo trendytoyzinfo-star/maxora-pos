@@ -1,8 +1,8 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import Image from "next/image";
 import Link from "next/link";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import { usePathname } from "next/navigation";
 import * as LucideIcons from "lucide-react";
 import { X } from "lucide-react";
@@ -67,39 +67,24 @@ export function PlatformSidebar() {
         overflowY: "auto",
       }}
     >
-      {/* Logo area — single tile icon, no theme-switching lockup */}
+      {/* Logo area — transparent lockup (expanded) or tile icon (collapsed) */}
       <div
         style={{
           padding: sidebarCollapsed ? "16px 0" : "14px 16px",
           display: "flex",
-          flexDirection: "row",
-          alignItems: "center",
+          flexDirection: "column",
+          alignItems: sidebarCollapsed ? "center" : "flex-start",
           borderBottom: "1px solid var(--plt-border)",
-          gap: 10,
+          gap: 4,
           minHeight: 72,
-          justifyContent: sidebarCollapsed ? "center" : "flex-start",
+          justifyContent: "center",
         }}
       >
-        <Image
-          src="/icon-512.png"
-          alt="Maxora"
-          width={40}
-          height={40}
-          style={{ borderRadius: 10, flexShrink: 0 }}
-        />
-        {!sidebarCollapsed && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-            <span
-              style={{
-                fontSize: 15,
-                fontWeight: 700,
-                color: "var(--plt-text)",
-                lineHeight: 1.2,
-                whiteSpace: "nowrap",
-              }}
-            >
-              Maxora
-            </span>
+        {sidebarCollapsed ? (
+          <BrandLogo variant="tile" width={36} />
+        ) : (
+          <>
+            <BrandLogo variant="full" width={170} />
             <span
               style={{
                 fontSize: 10,
@@ -112,7 +97,7 @@ export function PlatformSidebar() {
             >
               Super Admin
             </span>
-          </div>
+          </>
         )}
       </div>
 
