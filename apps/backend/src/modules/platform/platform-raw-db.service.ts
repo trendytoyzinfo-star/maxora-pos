@@ -42,6 +42,30 @@ export interface RawPlatformSession {
   user?: { id: string; role: string; status: string };
 }
 
+export interface RawPlatformAlert {
+  id: string;
+  severity: string;
+  type: string;
+  message: string;
+  resolvedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface AuditLogRow {
+  id: string;
+  actorId: string | null;
+  action: string;
+  entity: string;
+  entityId: string | null;
+  before: unknown;
+  after: unknown;
+  ip: string | null;
+  device: string | null;
+  createdAt: Date;
+  actorName: string | null;
+  actorEmail: string | null;
+}
+
 @Injectable()
 export class PlatformRawDb {
   constructor(readonly prisma: PrismaService) {}
@@ -288,5 +312,62 @@ export class PlatformRawDb {
       data.message,
       data.userId ?? null,
     );
+  }
+
+  async listAlerts(limit: number, resolved: boolean): Promise<RawPlatformAlert[]> {
+    return this.prisma.$queryRawUnsafe<RawPlatformAlert[]>(
+      `SELECT id, severity, type, message, "resolvedAt", "createdAt"
+       FROM platform_alerts
+       WHERE ("resolvedAt" IS NULL OR $1 = true)
+       ORDER BY "createdAt" DESC
+       LIMIT $2`,
+      resolved,
+      limit,
+    );
+  }
+
+  async listAuditLogsFiltered(params: {
+    action?: string;
+    skip: number;
+    take: number;
+  }): Promise<{ data: AuditLogRow[]; total: number }> {
+    const vals: unknown[] = [];
+    let idx = 1;
+    const actionFilter = params.action ? `AND a.action = $${idx++}` : '';
+    if (params.action) vals.push(params.action);
+
+    const countIdx = idx++;
+    const takeIdx = idx++;
+    const skipIdx = idx;
+
+    vals.push(params.take, params.skip);
+
+    const rows = await this.prisma.$queryRawUnsafe<AuditLogRow[]>(
+      `SELECT a.id, a."actorId", a.action, a.entity, a."entityId",
+              a.before, a.after, a.ip, a.device, a."createdAt",
+              u.name AS "actorName", u.email AS "actorEmail"
+       FROM platform_audit_logs a
+       LEFT JOIN platform_users u ON u.id = a."actorId"
+       WHERE 1=1 ${actionFilter}
+       ORDER BY a."createdAt" DESC
+       LIMIT $${countIdx} OFFSET $${takeIdx}`,
+      ...vals,
+    );
+
+    // Count query
+    const countVals: unknown[] = [];
+    let cidx = 1;
+    const countActionFilter = params.action ? `AND action = $${cidx++}` : '';
+    if (params.action) countVals.push(params.action);
+
+    const countRows = await this.prisma.$queryRawUnsafe<[{ count: bigint }]>(
+      `SELECT COUNT(*) AS count FROM platform_audit_logs WHERE 1=1 ${countActionFilter}`,
+      ...countVals,
+    );
+
+    return {
+      data: rows,
+      total: Number(countRows[0]?.count ?? 0),
+    };
   }
 }

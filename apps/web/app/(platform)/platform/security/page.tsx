@@ -30,7 +30,7 @@ export default function PlatformSecurityPage() {
 
   if (isLoading) {
     return (
-      <div className="platform-shell flex min-h-screen items-center justify-center">
+      <div className="flex min-h-[60vh] items-center justify-center">
         <p style={{ color: "var(--plt-muted)" }}>Loading…</p>
       </div>
     );
@@ -41,31 +41,16 @@ export default function PlatformSecurityPage() {
   const require2fa = user.require2fa === true;
 
   return (
-    <div className="platform-shell min-h-screen p-8">
-      <header
-        className="flex items-center justify-between border-b pb-4 mb-8"
-        style={{ borderColor: "var(--plt-border)" }}
-      >
-        <div>
-          <h1 className="text-2xl font-bold" style={{ color: "var(--plt-text)" }}>
-            Security
-          </h1>
-          <p className="text-sm mt-1" style={{ color: "var(--plt-muted)" }}>
-            Two-factor authentication and active sessions
-          </p>
-        </div>
-        <Link
-          href="/platform/dashboard"
-          className="rounded-lg px-4 py-2 text-sm font-medium transition-opacity hover:opacity-80"
-          style={{
-            background: "var(--plt-surface)",
-            color: "var(--plt-text)",
-            border: "1px solid var(--plt-border)",
-          }}
-        >
-          ← Dashboard
-        </Link>
-      </header>
+    <div className="p-8 flex flex-col gap-8">
+      {/* Page heading */}
+      <div>
+        <h1 className="text-2xl font-bold" style={{ color: "var(--plt-text)" }}>
+          Security
+        </h1>
+        <p className="text-sm mt-1" style={{ color: "var(--plt-muted)" }}>
+          Two-factor authentication and active sessions
+        </p>
+      </div>
 
       <div className="max-w-2xl flex flex-col gap-6">
         {/* Two-Factor Authentication */}
@@ -153,7 +138,15 @@ export default function PlatformSecurityPage() {
                     </p>
                     <p className="text-xs mt-0.5" style={{ color: "var(--plt-muted)" }}>
                       IP: {s.ip ?? "unknown"} · Last seen:{" "}
-                      {new Date(s.lastSeenAt).toLocaleString()}
+                      {new Date(s.lastSeenAt).toLocaleString("en-IN", {
+                        timeZone: "Asia/Kolkata",
+                        day: "2-digit",
+                        month: "short",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hour12: true,
+                      })} IST
                     </p>
                   </div>
                   <button

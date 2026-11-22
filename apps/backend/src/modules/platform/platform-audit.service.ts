@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PlatformRawDb } from './platform-raw-db.service';
+import type { AuditLogRow } from './platform-raw-db.service';
 
 export interface AuditRecordInput {
   actorId?: string;
@@ -28,5 +29,13 @@ export class PlatformAuditService {
     take?: number;
   }) {
     return this.rawDb.listAuditLogs(params);
+  }
+
+  async listWithAction(
+    action: string | undefined,
+    skip: number,
+    take: number,
+  ): Promise<{ data: AuditLogRow[]; total: number }> {
+    return this.rawDb.listAuditLogsFiltered({ action, skip, take });
   }
 }

@@ -1,8 +1,9 @@
 /*
- * Platform shell CSS — dark theme tokens.
- * Applied under .platform-shell wrapper in the layout.
- * Uses CSS custom properties so a future light theme can override them.
+ * Platform shell CSS — dark (default) + light theme tokens.
+ * Applied under .platform-shell wrapper via layout.
  */
+
+/* ── Dark (default) ─────────────────────────── */
 .platform-shell {
   --plt-bg: #0b1220;
   --plt-surface: #111a2e;
@@ -10,8 +11,99 @@
   --plt-text: #f1f5f9;
   --plt-muted: #94a3b8;
   --plt-gold: #d4af37;
+  --plt-gold-dim: rgba(212, 175, 55, 0.15);
+  --plt-sidebar-w: 260px;
+  --plt-sidebar-icon-w: 64px;
+  --plt-danger: #ef4444;
+  --plt-danger-dim: rgba(239, 68, 68, 0.12);
 
   background-color: var(--plt-bg);
   color: var(--plt-text);
-  min-height: 100vh;
 }
+
+/* ── Light override ─────────────────────────── */
+.platform-shell[data-theme="light"] {
+  --plt-bg: #f8fafc;
+  --plt-surface: #ffffff;
+  --plt-border: #e2e8f0;
+  --plt-text: #0f172a;
+  --plt-muted: #64748b;
+  --plt-gold: #b8922a;
+  --plt-gold-dim: rgba(184, 146, 42, 0.12);
+}
+
+/* ── Layout helpers ─────────────────────────── */
+.plt-card {
+  background: var(--plt-surface);
+  border: 1px solid var(--plt-border);
+  border-radius: 20px;
+  padding: 24px;
+}
+
+.plt-skeleton {
+  background: var(--plt-border);
+  border-radius: 6px;
+  animation: plt-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes plt-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* ── Sidebar ────────────────────────────────── */
+.plt-sidebar {
+  width: var(--plt-sidebar-w);
+  background: var(--plt-surface);
+  border-right: 1px solid var(--plt-border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  transition: width 0.2s ease;
+  overflow: hidden;
+}
+
+.plt-sidebar.collapsed {
+  width: var(--plt-sidebar-icon-w);
+}
+
+.plt-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  color: var(--plt-muted);
+  text-decoration: none;
+  transition: background 0.15s, color 0.15s;
+  position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.plt-nav-item:hover {
+  background: var(--plt-gold-dim);
+  color: var(--plt-text);
+}
+
+.plt-nav-item.active {
+  color: var(--plt-gold);
+  background: var(--plt-gold-dim);
+}
+
+.plt-nav-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--plt-gold);
+}
+
+/* ── Severity badges ────────────────────────── */
+.plt-badge-s1 { background: rgba(239,68,68,0.15); color: #f87171; }
+.plt-badge-s2 { background: rgba(245,158,11,0.15); color: #fbbf24; }
+.plt-badge-s3 { background: rgba(59,130,246,0.15); color: #60a5fa; }

@@ -7,6 +7,7 @@ import {
   Req,
   Res,
   Param,
+  Query,
   UseGuards,
   HttpCode,
   HttpStatus,
@@ -16,6 +17,10 @@ import type { Request, Response } from 'express';
 import { PlatformAuthService } from './platform-auth.service';
 import { PlatformAuthGuard } from './platform-auth.guard';
 import { PlatformMfaGuard } from './platform-mfa.guard';
+import { PlatformRolesGuard } from './platform-roles.guard';
+import { PlatformRoles } from './platform-roles.decorator';
+import { PlatformAuditService } from './platform-audit.service';
+import { PlatformRawDb } from './platform-raw-db.service';
 import {
   PLATFORM_ACCESS_COOKIE,
   PLATFORM_REFRESH_COOKIE,
@@ -43,7 +48,11 @@ function getIp(req: Request): string | undefined {
 
 @Controller('platform')
 export class PlatformAuthController {
-  constructor(private readonly auth: PlatformAuthService) {}
+  constructor(
+    private readonly auth: PlatformAuthService,
+    private readonly auditService: PlatformAuditService,
+    private readonly rawDb: PlatformRawDb,
+  ) {}
 
   // -------------------------------------------------------------------------
   // Login
@@ -210,5 +219,58 @@ export class PlatformAuthController {
     @Req() req: Request & { user: PlatformSessionUser },
   ) {
     await this.auth.revokeSession(req.user.id, id, getIp(req));
+  }
+
+  // -------------------------------------------------------------------------
+  // Alerts
+  // -------------------------------------------------------------------------
+
+  @Get('alerts')
+  @UseGuards(PlatformAuthGuard, PlatformMfaGuard)
+  async getAlerts(
+    @Query('limit') limitStr?: string,
+    @Query('resolved') resolvedStr?: string,
+  ) {
+    const limit = limitStr !== undefined ? parseInt(limitStr, 10) : 5;
+    const resolved = resolvedStr === 'true';
+    return this.rawDb.listAlerts(isNaN(limit) ? 5 : limit, resolved);
+  }
+
+  // -------------------------------------------------------------------------
+  // Audit logs
+  // -------------------------------------------------------------------------
+
+  @Get('audit-logs')
+  @UseGuards(PlatformAuthGuard, PlatformMfaGuard, PlatformRolesGuard)
+  @PlatformRoles('SUPER_ADMIN', 'PLATFORM_ADMIN', 'ANALYST', 'SUPPORT_AGENT')
+  async getAuditLogs(
+    @Query('action') action?: string,
+    @Query('skip') skipStr?: string,
+    @Query('take') takeStr?: string,
+  ) {
+    const skip = skipStr !== undefined ? parseInt(skipStr, 10) : 0;
+    const take = takeStr !== undefined ? parseInt(takeStr, 10) : 50;
+    return this.auditService.listWithAction(
+      action || undefined,
+      isNaN(skip) ? 0 : skip,
+      isNaN(take) ? 50 : take,
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // KPI
+  // -------------------------------------------------------------------------
+
+  @Get('kpi')
+  @UseGuards(PlatformAuthGuard, PlatformMfaGuard)
+  getKpi() {
+    return {
+      liveRestaurants: 0,
+      mrr: 0,
+      ordersToday: 0,
+      trials: 0,
+      graceRestricted: 0,
+      openTickets: 0,
+    };
   }
 }
