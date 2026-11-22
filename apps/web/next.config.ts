@@ -30,6 +30,7 @@ const nextConfig: NextConfig = {
     localPatterns: [
       { pathname: "/api/uploads/**" },
       { pathname: "/logo.png" },
+      { pathname: "/icon-512.png" },
       { pathname: "/brand-lockup.png" },
       { pathname: "/brand-lockup-transparent.png" },
       { pathname: "/maxora-logo-full.png" },

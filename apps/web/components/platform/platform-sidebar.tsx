@@ -28,7 +28,7 @@ function NavIcon({ name, size = 18 }: { name: string; size?: number }) {
 // ── Sidebar ───────────────────────────────────────────────────────────────────
 
 export function PlatformSidebar() {
-  const { sidebarCollapsed, setSidebarCollapsed, mobileDrawerOpen, setMobileDrawerOpen, theme } =
+  const { sidebarCollapsed, setSidebarCollapsed, mobileDrawerOpen, setMobileDrawerOpen } =
     usePlatformShell();
   const pathname = usePathname();
   const { data: user } = usePlatformCurrentUser();
@@ -52,9 +52,6 @@ export function PlatformSidebar() {
     return () => document.removeEventListener("click", handleClick);
   }, [mobileDrawerOpen, setMobileDrawerOpen]);
 
-  const logoSrc =
-    theme === "light" ? "/maxora-logo-full-light.png" : "/maxora-logo-full.png";
-
   const sidebarContent = (
     <aside
       style={{
@@ -70,45 +67,39 @@ export function PlatformSidebar() {
         overflowY: "auto",
       }}
     >
-      {/* Logo area */}
+      {/* Logo area — single tile icon, no theme-switching lockup */}
       <div
         style={{
-          padding: sidebarCollapsed ? "16px 0" : "16px 20px",
+          padding: sidebarCollapsed ? "16px 0" : "14px 16px",
           display: "flex",
-          flexDirection: "column",
-          alignItems: sidebarCollapsed ? "center" : "flex-start",
+          flexDirection: "row",
+          alignItems: "center",
           borderBottom: "1px solid var(--plt-border)",
-          gap: 4,
+          gap: 10,
           minHeight: 72,
-          justifyContent: "center",
+          justifyContent: sidebarCollapsed ? "center" : "flex-start",
         }}
       >
-        {sidebarCollapsed ? (
-          <div
-            style={{
-              width: 32,
-              height: 32,
-              borderRadius: 8,
-              background: "var(--plt-gold-dim)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "var(--plt-gold)",
-              fontWeight: 700,
-              fontSize: 14,
-            }}
-          >
-            M
-          </div>
-        ) : (
-          <>
-            <Image
-              src={logoSrc}
-              alt="Maxora"
-              width={120}
-              height={28}
-              style={{ objectFit: "contain", objectPosition: "left" }}
-            />
+        <Image
+          src="/icon-512.png"
+          alt="Maxora"
+          width={40}
+          height={40}
+          style={{ borderRadius: 10, flexShrink: 0 }}
+        />
+        {!sidebarCollapsed && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+            <span
+              style={{
+                fontSize: 15,
+                fontWeight: 700,
+                color: "var(--plt-text)",
+                lineHeight: 1.2,
+                whiteSpace: "nowrap",
+              }}
+            >
+              Maxora
+            </span>
             <span
               style={{
                 fontSize: 10,
@@ -116,11 +107,12 @@ export function PlatformSidebar() {
                 color: "var(--plt-gold)",
                 letterSpacing: "0.08em",
                 textTransform: "uppercase",
+                whiteSpace: "nowrap",
               }}
             >
               Super Admin
             </span>
-          </>
+          </div>
         )}
       </div>
 
