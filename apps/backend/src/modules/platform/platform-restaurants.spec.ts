@@ -298,6 +298,66 @@ describe('PlatformRestaurantsService.create', () => {
   });
 });
 
+// ── 5. getOne detail ──────────────────────────────────────────────────────
+
+describe('PlatformRestaurantsService.getOne', () => {
+  it('uses totalAmount for recent orders and returns matching detail counts', async () => {
+    const restaurant = {
+      id: 'rest-1',
+      name: 'Test Restaurant',
+      status: 'ACTIVE',
+      suspendedAt: null,
+      suspendReason: null,
+      deletedAt: null,
+      planId: null,
+      notes: null,
+      createdAt: new Date('2026-11-21T00:00:00.000Z'),
+    };
+    const branches = [{
+      id: 'branch-1',
+      name: 'Main',
+      address: null,
+      phone: null,
+      gstNumber: null,
+      country: 'IN',
+      createdAt: new Date('2026-11-21T00:00:00.000Z'),
+      isActive: true,
+    }];
+    const staff = [{
+      id: 'owner-1',
+      name: 'Owner',
+      email: 'owner@test.com',
+      phone: null,
+      roleName: 'OWNER',
+      isActive: true,
+    }];
+    const recentOrders = [{
+      id: 'order-1',
+      total: 125.5,
+      status: 'PAID',
+      createdAt: new Date('2026-11-21T01:00:00.000Z'),
+    }];
+    const { svc, prisma } = makeSvc({ querySeq: [[restaurant], branches, staff, recentOrders] });
+
+    const detail = await svc.getOne('rest-1');
+
+    expect(detail.branchCount).toBe(1);
+    expect(detail.staffCount).toBe(1);
+    expect(detail.recentOrders).toEqual([{
+      id: 'order-1',
+      total: 125.5,
+      status: 'PAID',
+      createdAt: '2026-11-21T01:00:00.000Z',
+    }]);
+    expect((prisma.$queryRawUnsafe as jest.Mock).mock.calls[3][0]).toContain('o."totalAmount"');
+  });
+
+  it('throws NotFoundException when the restaurant does not exist', async () => {
+    const { svc } = makeSvc({ queryRows: [] });
+    await expect(svc.getOne('missing')).rejects.toThrow(NotFoundException);
+  });
+});
+
 // ── 6. kpiCounts ──────────────────────────────────────────────────────────
 
 describe('PlatformRestaurantsService.kpiCounts', () => {

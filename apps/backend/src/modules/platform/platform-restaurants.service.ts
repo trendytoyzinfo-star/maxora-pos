@@ -203,7 +203,7 @@ export class PlatformRestaurantsService {
     const owner = staff.find((s) => s.roleName === 'OWNER') ?? null;
 
     const recentOrders = await this.prisma.$queryRawUnsafe<{ id: string; total: number; status: string; createdAt: Date }[]>(
-      `SELECT o.id, o.total, o.status, o."createdAt"
+      `SELECT o.id, o."totalAmount" AS total, o.status, o."createdAt"
        FROM orders o
        JOIN branches b ON b.id = o."branchId"
        WHERE b."restaurantId" = $1
@@ -227,6 +227,7 @@ export class PlatformRestaurantsService {
         gstin: b.gstNumber, country: b.country,
         createdAt: b.createdAt.toISOString(), isActive: b.isActive,
       })),
+      branchCount: branches.length,
       staffCount: staff.length,
       staff: staff.slice(0, 50),
       recentOrders: recentOrders.map((o) => ({

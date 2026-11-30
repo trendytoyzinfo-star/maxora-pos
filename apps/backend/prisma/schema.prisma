@@ -40,11 +40,24 @@ enum TaxMode {
   EXCLUSIVE
 }
 
+enum RestaurantStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
 model Restaurant {
   departments Department[]
   id          String       @id @default(cuid())
   name        String
   legalName   String?
+  status       RestaurantStatus @default(ACTIVE)
+  suspendedAt  DateTime?
+  suspendReason String?
+  deletedAt    DateTime?
+  planId       String?
+  notes        String?
   // The restaurant's own branding, shown in the app shell (sidebar header,
   // login screen) in place of the Maxora POS product mark — this is
   // white-label self-hosted software, so the operator's brand should lead;

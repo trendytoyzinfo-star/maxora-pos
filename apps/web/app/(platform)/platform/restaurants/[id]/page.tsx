@@ -36,7 +36,7 @@ interface StaffMember {
   id: string;
   name: string;
   email: string | null;
-  role: string;
+  roleName: string;
 }
 
 interface RecentOrder {
@@ -544,7 +544,7 @@ export default function RestaurantDetailPage() {
                     <tr key={s.id} style={{ borderTop: "1px solid var(--plt-border)" }}>
                       <td style={{ padding: "10px 0", color: "var(--plt-text)", fontWeight: 500 }}>{s.name}</td>
                       <td style={{ padding: "10px 0", color: "var(--plt-muted)" }}>{s.email ?? "—"}</td>
-                      <td style={{ padding: "10px 0", color: "var(--plt-muted)" }}>{s.role}</td>
+                      <td style={{ padding: "10px 0", color: "var(--plt-muted)" }}>{s.roleName}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -570,7 +570,7 @@ export default function RestaurantDetailPage() {
                     <tr key={o.id} style={{ borderTop: "1px solid var(--plt-border)" }}>
                       <td style={{ padding: "10px 0", color: "var(--plt-muted)" }}>{toIST(o.createdAt)}</td>
                       <td style={{ padding: "10px 0", color: "var(--plt-text)" }}>{o.status}</td>
-                      <td style={{ padding: "10px 0", color: "var(--plt-gold)", fontWeight: 600 }}>₹{(o.total / 100).toFixed(2)}</td>
+                      <td style={{ padding: "10px 0", color: "var(--plt-gold)", fontWeight: 600 }}>₹{o.total.toFixed(2)}</td>
                     </tr>
                   ))}
                 </tbody>
