@@ -171,6 +171,9 @@ export class AuthService {
         });
       }
     }
+    // Block login if the restaurant is suspended or deleted
+    await this.checkRestaurantActive(user.restaurantId);
+
     return this.issueSession(user, dto.deviceId);
   }
 
@@ -306,7 +309,29 @@ export class AuthService {
       throw new UnauthorizedException('Incorrect PIN');
     }
 
+    // Block login if the restaurant is suspended or deleted
+    await this.checkRestaurantActive(user.restaurantId);
+
     return this.issueSession(user);
+  }
+
+  // ── Minimal suspend check ─────────────────────────────────────────────────
+  /**
+   * Throws ForbiddenException if the restaurant is SUSPENDED or DELETED.
+   * Uses raw SQL so we don't depend on a regenerated Prisma client.
+   */
+  private async checkRestaurantActive(restaurantId: string): Promise<void> {
+    const rows = await this.prisma.$queryRawUnsafe<{ status: string | null }[]>(
+      `SELECT status FROM restaurants WHERE id = $1`,
+      restaurantId,
+    );
+    const status = rows[0]?.status ?? null;
+    if (status === 'SUSPENDED' || status === 'DELETED') {
+      throw new ForbiddenException({
+        message: 'This account is suspended. Please contact support.',
+        code: 'RESTAURANT_SUSPENDED',
+      });
+    }
   }
 
   /**
