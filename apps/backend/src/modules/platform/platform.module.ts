@@ -15,6 +15,9 @@ import { PlatformRestaurantsService } from './platform-restaurants.service';
 import { PlatformRestaurantsController } from './platform-restaurants.controller';
 import { PlatformPlansService } from './platform-plans.service';
 import { PlatformPlansController } from './platform-plans.controller';
+import { PlatformFlagsService } from './platform-flags.service';
+import { PlatformFlagsController } from './platform-flags.controller';
+import { FeaturesController } from './features.controller';
 
 @Module({
   imports: [
@@ -33,6 +36,8 @@ import { PlatformPlansController } from './platform-plans.controller';
     PlatformAuthController,
     PlatformRestaurantsController,
     PlatformPlansController,
+    PlatformFlagsController,
+    FeaturesController,
   ],
   providers: [
     PlatformRawDb,
@@ -45,6 +50,7 @@ import { PlatformPlansController } from './platform-plans.controller';
     PlatformRolesGuard,
     PlatformRestaurantsService,
     PlatformPlansService,
+    PlatformFlagsService,
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],
 })

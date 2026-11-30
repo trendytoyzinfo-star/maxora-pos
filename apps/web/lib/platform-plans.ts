@@ -57,3 +57,17 @@ export const planInput: React.CSSProperties = {
   fontSize: 13,
   boxSizing: "border-box",
 };
+
+export interface FeatureFlag {
+  key: string;
+  name: string;
+  description: string;
+  defaultEnabled: boolean;
+  overrideCount?: number;
+}
+
+export interface RestaurantFlag extends FeatureFlag {
+  /** null = follows the default */
+  override: boolean | null;
+  effective: boolean;
+}

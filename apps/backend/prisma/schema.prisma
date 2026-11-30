@@ -3865,3 +3865,27 @@ model SaasPlan {
 
   @@map("saas_plans")
 }
+
+model FeatureFlag {
+  key            String   @id
+  name           String
+  description    String   @default("")
+  defaultEnabled Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  overrides RestaurantFeatureFlag[]
+
+  @@map("feature_flags")
+}
+
+model RestaurantFeatureFlag {
+  restaurantId String
+  flagKey      String
+  flag         FeatureFlag @relation(fields: [flagKey], references: [key], onDelete: Cascade)
+  enabled      Boolean
+  updatedAt    DateTime    @default(now())
+
+  @@id([restaurantId, flagKey])
+  @@index([flagKey])
+  @@map("restaurant_feature_flags")
+}

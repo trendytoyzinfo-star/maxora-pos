@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
 import { RestaurantPlanTab } from "@/components/platform/restaurant-plan-tab";
+import { RestaurantFlagsTab } from "@/components/platform/restaurant-flags-tab";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -324,7 +325,7 @@ export default function RestaurantDetailPage() {
     { key: "flags", label: "Feature flags", icon: <Flag size={14} /> },
   ];
 
-  const comingSoonTabs = new Set<TabKey>(["flags"]);
+  const comingSoonTabs = new Set<TabKey>([]);
 
   if (loading) {
     return (
@@ -441,6 +442,8 @@ export default function RestaurantDetailPage() {
           </div>
         ) : tab === "plans" ? (
           <RestaurantPlanTab restaurantId={id} canWrite={canWrite} onChanged={fetchDetail} />
+        ) : tab === "flags" ? (
+          <RestaurantFlagsTab restaurantId={id} canWrite={canWrite} />
         ) : tab === "overview" ? (
           <>
             {/* Owner card */}
