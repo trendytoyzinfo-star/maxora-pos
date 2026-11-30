@@ -10,14 +10,15 @@ import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
 interface AuditLogRow {
   id: string;
   action: string;
+  /** Backend sends `entity` (older code expected `entityType`). */
+  entity?: string | null;
   entityType?: string | null;
   entityId?: string | null;
   ip?: string | null;
   createdAt: string;
-  actor?: {
-    name: string;
-    email: string;
-  } | null;
+  /** Backend sends flat actorName / actorEmail from the platform_users join. */
+  actorName?: string | null;
+  actorEmail?: string | null;
 }
 
 interface AuditLogsResponse {
@@ -217,14 +218,16 @@ export default function PlatformAuditLogPage() {
                     {formatIST(new Date(row.createdAt))}
                   </td>
                   <td className="px-4 py-3">
-                    {row.actor ? (
+                    {row.actorName || row.actorEmail ? (
                       <div>
                         <p className="font-medium" style={{ color: "var(--plt-text)" }}>
-                          {row.actor.name}
+                          {row.actorName ?? row.actorEmail}
                         </p>
-                        <p className="text-xs" style={{ color: "var(--plt-muted)" }}>
-                          {row.actor.email}
-                        </p>
+                        {row.actorName && row.actorEmail && (
+                          <p className="text-xs" style={{ color: "var(--plt-muted)" }}>
+                            {row.actorEmail}
+                          </p>
+                        )}
                       </div>
                     ) : (
                       <span style={{ color: "var(--plt-muted)" }}>—</span>
@@ -239,9 +242,9 @@ export default function PlatformAuditLogPage() {
                     </span>
                   </td>
                   <td className="px-4 py-3 text-xs" style={{ color: "var(--plt-muted)" }}>
-                    {row.entityType ? (
+                    {row.entity ?? row.entityType ? (
                       <span>
-                        {row.entityType}
+                        {row.entity ?? row.entityType}
                         {row.entityId ? ` #${row.entityId}` : ""}
                       </span>
                     ) : (
