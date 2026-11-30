@@ -13,6 +13,8 @@ import { PlatformRolesGuard } from './platform-roles.guard';
 import { PlatformRawDb } from './platform-raw-db.service';
 import { PlatformRestaurantsService } from './platform-restaurants.service';
 import { PlatformRestaurantsController } from './platform-restaurants.controller';
+import { PlatformPlansService } from './platform-plans.service';
+import { PlatformPlansController } from './platform-plans.controller';
 
 @Module({
   imports: [
@@ -27,7 +29,11 @@ import { PlatformRestaurantsController } from './platform-restaurants.controller
       inject: [ConfigService],
     }),
   ],
-  controllers: [PlatformAuthController, PlatformRestaurantsController],
+  controllers: [
+    PlatformAuthController,
+    PlatformRestaurantsController,
+    PlatformPlansController,
+  ],
   providers: [
     PlatformRawDb,
     PlatformAuthService,
@@ -38,6 +44,7 @@ import { PlatformRestaurantsController } from './platform-restaurants.controller
     PlatformMfaGuard,
     PlatformRolesGuard,
     PlatformRestaurantsService,
+    PlatformPlansService,
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],
 })

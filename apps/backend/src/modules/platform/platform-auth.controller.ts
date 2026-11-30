@@ -256,21 +256,4 @@ export class PlatformAuthController {
       isNaN(take) ? 50 : take,
     );
   }
-
-  // -------------------------------------------------------------------------
-  // KPI
-  // -------------------------------------------------------------------------
-
-  @Get('kpi')
-  @UseGuards(PlatformAuthGuard, PlatformMfaGuard)
-  getKpi() {
-    return {
-      liveRestaurants: 0,
-      mrr: 0,
-      ordersToday: 0,
-      trials: 0,
-      graceRestricted: 0,
-      openTickets: 0,
-    };
-  }
 }

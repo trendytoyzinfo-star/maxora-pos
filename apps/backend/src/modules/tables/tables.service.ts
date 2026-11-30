@@ -18,6 +18,7 @@ import type {
 } from '@maxora/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { assertPlanAllows } from '../platform/plan-limits';
 
 @Injectable()
 export class TablesService {
@@ -203,8 +204,17 @@ export class TablesService {
     return l;
   }
 
+  private async assertTableLimit(branchId: string, adding: number) {
+    const branch = await this.prisma.branch.findUniqueOrThrow({
+      where: { id: branchId },
+      select: { restaurantId: true },
+    });
+    await assertPlanAllows(this.prisma, branch.restaurantId, 'tables', adding);
+  }
+
   async createTable(branchId: string, dto: TableDto) {
     await this.assertFloorInBranch(branchId, dto.floorId);
+    await this.assertTableLimit(branchId, 1);
     const table = await this.prisma.table.create({ data: dto });
     this.realtime.emitToBranch(branchId, 'table.updated', table);
     return table;
@@ -233,6 +243,8 @@ export class TablesService {
         `These table numbers already exist on this floor: ${clashes}. Choose different numbers.`,
       );
     }
+
+    await this.assertTableLimit(branchId, numbers.length);
 
     const tables = await this.prisma.$transaction(
       numbers.map((number, index) =>

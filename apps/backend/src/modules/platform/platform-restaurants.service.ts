@@ -418,7 +418,7 @@ export class PlatformRestaurantsService {
     if (rows[0].status !== 'SUSPENDED') throw new BadRequestException('Restaurant is not suspended');
 
     await this.prisma.$executeRawUnsafe(
-      `UPDATE restaurants SET status = 'ACTIVE'::"RestaurantStatus", "suspendedAt" = NULL, "suspendReason" = NULL WHERE id = $1`,
+      `UPDATE restaurants SET status = (CASE WHEN "trialEndsAt" IS NOT NULL THEN 'TRIAL' ELSE 'ACTIVE' END)::"RestaurantStatus", "suspendedAt" = NULL, "suspendReason" = NULL WHERE id = $1`,
       id,
     );
 

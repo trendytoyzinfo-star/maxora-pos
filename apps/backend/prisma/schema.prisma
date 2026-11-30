@@ -57,6 +57,7 @@ model Restaurant {
   suspendReason String?
   deletedAt    DateTime?
   planId       String?
+  trialEndsAt  DateTime?
   notes        String?
   // The restaurant's own branding, shown in the app shell (sidebar header,
   // login screen) in place of the Maxora POS product mark — this is
@@ -3848,4 +3849,19 @@ model PlatformAlert {
 
   @@index([userId])
   @@map("platform_alerts")
+}
+
+model SaasPlan {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  monthlyPriceInr Int      @default(0)
+  /// null = unlimited
+  maxBranches     Int?
+  maxStaff        Int?
+  maxTables       Int?
+  trialDays       Int      @default(0)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+
+  @@map("saas_plans")
 }

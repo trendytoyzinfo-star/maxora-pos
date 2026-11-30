@@ -19,6 +19,7 @@ import {
   Check,
 } from "lucide-react";
 import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
+import { RestaurantPlanTab } from "@/components/platform/restaurant-plan-tab";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -262,7 +263,6 @@ export default function RestaurantDetailPage() {
 
   const fetchDetail = useCallback(async () => {
     if (!id) return;
-    setLoading(true);
     setFetchError(null);
     try {
       const res = await fetch(`/api/platform/restaurants/${id}`);
@@ -320,11 +320,11 @@ export default function RestaurantDetailPage() {
     { key: "branches", label: "Branches", icon: <GitBranch size={14} /> },
     { key: "staff", label: "Staff", icon: <Users size={14} /> },
     { key: "activity", label: "Activity", icon: <Activity size={14} /> },
-    { key: "plans", label: "Plans", icon: <Package size={14} /> },
+    { key: "plans", label: "Plan", icon: <Package size={14} /> },
     { key: "flags", label: "Feature flags", icon: <Flag size={14} /> },
   ];
 
-  const comingSoonTabs = new Set<TabKey>(["plans", "flags"]);
+  const comingSoonTabs = new Set<TabKey>(["flags"]);
 
   if (loading) {
     return (
@@ -439,6 +439,8 @@ export default function RestaurantDetailPage() {
             <div style={{ fontSize: 15, fontWeight: 600, color: "var(--plt-text)" }}>Coming soon</div>
             <div style={{ fontSize: 13 }}>This tab is not yet available.</div>
           </div>
+        ) : tab === "plans" ? (
+          <RestaurantPlanTab restaurantId={id} canWrite={canWrite} onChanged={fetchDetail} />
         ) : tab === "overview" ? (
           <>
             {/* Owner card */}

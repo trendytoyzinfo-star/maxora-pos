@@ -20,6 +20,7 @@ import {
   userCeilingSubject,
 } from '../../common/privilege-ceiling';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertPlanAllows } from '../platform/plan-limits';
 
 const SELECT = {
   id: true,
@@ -89,6 +90,8 @@ export class UsersService {
         );
       }
     }
+
+    await assertPlanAllows(this.prisma, restaurantId, 'staff');
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
     const user = await this.prisma.user.create({
@@ -172,6 +175,11 @@ export class UsersService {
       await this.assertBranchesInRestaurant(restaurantId, dto.branchIds);
     }
     await this.assertDepartmentInRestaurant(restaurantId, dto.departmentId);
+
+    // Re-enabling a disabled account counts against the plan like a new one.
+    if (dto.isActive === true && !existing.isActive) {
+      await assertPlanAllows(this.prisma, restaurantId, 'staff');
+    }
 
     const passwordHash = dto.password
       ? await bcrypt.hash(dto.password, 12)
