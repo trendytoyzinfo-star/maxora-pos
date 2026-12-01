@@ -8,11 +8,17 @@ import {
   permissionInclude,
 } from './effective-permissions';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  resolveSupportClaim,
+  type SupportClaim,
+} from '../modules/platform/support-session';
 
 interface JwtPayload {
   sub: string;
   /** Set when the session was created by a phone: that phone's id. */
   did?: string;
+  /** Set for a read-only support session opened by a platform admin. */
+  sup?: string;
   /** Milliseconds since epoch when the session was issued (the library's own `iat` only has 1s resolution). */
   ms?: number;
 }
@@ -82,7 +88,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
-    return {
+    const session: SessionUser & { support?: SupportClaim } = {
       id: user.id,
       restaurantId: user.restaurantId,
       name: user.name,
@@ -90,5 +96,13 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roleName: user.role.name,
       permissions: effectivePermissions(user),
     };
+    if (payload.sup) {
+      session.support = await resolveSupportClaim(
+        this.prisma,
+        payload.sup,
+        user.restaurantId,
+      );
+    }
+    return session;
   }
 }

@@ -3889,3 +3889,22 @@ model RestaurantFeatureFlag {
   @@index([flagKey])
   @@map("restaurant_feature_flags")
 }
+
+model SupportAccessSession {
+  id             String    @id @default(cuid())
+  platformUserId String
+  restaurantId   String
+  asUserId       String
+  reason         String
+  mode           String    @default("READ_ONLY")
+  ip             String?
+  startedAt      DateTime  @default(now())
+  expiresAt      DateTime
+  endedAt        DateTime?
+  endedReason    String?
+
+  @@index([restaurantId])
+  @@index([platformUserId])
+  @@index([startedAt])
+  @@map("support_access_sessions")
+}
