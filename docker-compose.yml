@@ -37,6 +37,20 @@ services:
       DATABASE_URL: "postgresql://maxora:${POSTGRES_PASSWORD:-maxora_dev_pw}@postgres:5432/maxora"
       JWT_SECRET: ${JWT_SECRET:?set a real JWT_SECRET in .env for anything beyond local dev}
       JWT_EXPIRES_IN: "12h"
+      # Super Admin (platform) sign-in uses its own secret, never the restaurant JWT_SECRET. The backend
+      # refuses to start without it. Use 32+ random characters, e.g. `openssl rand -hex 32`.
+      PLATFORM_JWT_SECRET: ${PLATFORM_JWT_SECRET:?set PLATFORM_JWT_SECRET in .env (32+ random characters, different from JWT_SECRET)}
+      PLATFORM_REQUIRE_2FA: "${PLATFORM_REQUIRE_2FA:-false}"
+      # Details printed on SaaS invoices (all optional; empty GSTIN = Bill of Supply).
+      PLATFORM_LEGAL_NAME: "${PLATFORM_LEGAL_NAME:-}"
+      PLATFORM_ADDRESS: "${PLATFORM_ADDRESS:-}"
+      PLATFORM_GSTIN: "${PLATFORM_GSTIN:-}"
+      PLATFORM_PHONE: "${PLATFORM_PHONE:-}"
+      PLATFORM_EMAIL: "${PLATFORM_EMAIL:-}"
+      PLATFORM_WEBSITE: "${PLATFORM_WEBSITE:-}"
+      PLATFORM_UPI_ID: "${PLATFORM_UPI_ID:-}"
+      PLATFORM_BANK_DETAILS: "${PLATFORM_BANK_DETAILS:-}"
+      BILLING_GRACE_DAYS: "${BILLING_GRACE_DAYS:-7}"
       PORT: "4000"
       CORS_ORIGIN: "${FRONTEND_ORIGIN:-http://localhost:1995}"
       COOKIE_SECURE: "${COOKIE_SECURE:-false}"

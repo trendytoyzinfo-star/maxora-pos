@@ -178,6 +178,27 @@ export class PlatformAuthController {
     return { ok: true };
   }
 
+  // Change my own password. Ends all my sessions, so the person signs in again.
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('auth/change-password')
+  @UseGuards(PlatformAuthGuard, PlatformMfaGuard)
+  @HttpCode(HttpStatus.OK)
+  async changePassword(
+    @Body() body: { currentPassword?: unknown; newPassword?: unknown },
+    @Req() req: Request & { user: PlatformSessionUser },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    await this.auth.changePassword(
+      req.user.id,
+      typeof body?.currentPassword === 'string' ? body.currentPassword : '',
+      typeof body?.newPassword === 'string' ? body.newPassword : '',
+      getIp(req),
+    );
+    res.clearCookie(ACCESS_COOKIE);
+    res.clearCookie(REFRESH_COOKIE, { path: '/api/platform/auth/refresh' });
+    return { ok: true };
+  }
+
   @Post('auth/logout-all')
   @UseGuards(PlatformAuthGuard)
   @HttpCode(HttpStatus.OK)

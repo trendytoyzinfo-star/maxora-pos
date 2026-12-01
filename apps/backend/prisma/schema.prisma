@@ -355,6 +355,8 @@ model User {
   // Sessions issued at or before this moment are dead (set when an admin changes the password).
   sessionsValidFrom       DateTime?
   twoFactorLastStep       Int? // last accepted TOTP step: a code works once
+  // Set when a Super Admin issues a temporary password; the user must choose a new one at first login.
+  mustChangePassword      Boolean   @default(false)
 
   // Delivery rider app: on duty, and the last position the rider's phone reported.
   riderOnline     Boolean   @default(false)
@@ -3970,4 +3972,16 @@ model SupportAccessSession {
   @@index([platformUserId])
   @@index([startedAt])
   @@map("support_access_sessions")
+}
+
+/// Login lockout counters that survive a backend restart (restaurant staff logins).
+/// key = "<restaurantScope>:<identifier>" lower-cased; never stores the password.
+model AuthLockout {
+  key         String    @id
+  failedCount Int       @default(0)
+  lockedUntil DateTime?
+  updatedAt   DateTime  @updatedAt
+
+  @@index([lockedUntil])
+  @@map("auth_lockouts")
 }

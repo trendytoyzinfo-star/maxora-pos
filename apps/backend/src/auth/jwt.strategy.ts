@@ -1,4 +1,8 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import type { SessionUser } from '@maxora/types';
@@ -37,6 +41,15 @@ export function isRevoked(
   return issuedAtMs < validFrom.getTime();
 }
 
+/**
+ * While an account still has a temporary password, only these two calls work: reading who I am,
+ * and choosing a new password. Everything else answers 403 PASSWORD_CHANGE_REQUIRED.
+ */
+export function isPasswordChangeAllowedPath(url: string | undefined): boolean {
+  const path = (url ?? '').split('?')[0].replace(/\/+$/, '');
+  return /\/v1\/auth\/(me|change-password)$/.test(path);
+}
+
 const cookieExtractor = (req: {
   cookies?: Record<string, string>;
 }): string | null => {
@@ -53,10 +66,14 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       jwtFromRequest: ExtractJwt.fromExtractors([cookieExtractor]),
       ignoreExpiration: false,
       secretOrKey: config.getOrThrow<string>('JWT_SECRET'),
+      passReqToCallback: true,
     });
   }
 
-  async validate(payload: JwtPayload): Promise<SessionUser> {
+  async validate(
+    req: { originalUrl?: string; url?: string },
+    payload: JwtPayload,
+  ): Promise<SessionUser> {
     const user = await this.prisma.user.findUnique({
       where: { id: payload.sub },
       include: permissionInclude,
@@ -88,13 +105,29 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       }
     }
 
-    const session: SessionUser & { support?: SupportClaim } = {
+    // A support session (a Super Admin looking in, read-only) is not the owner and is never held back.
+    if (
+      user.mustChangePassword &&
+      !payload.sup &&
+      !isPasswordChangeAllowedPath(req.originalUrl ?? req.url)
+    ) {
+      throw new ForbiddenException({
+        message: 'Please choose a new password before continuing.',
+        code: 'PASSWORD_CHANGE_REQUIRED',
+      });
+    }
+
+    const session: SessionUser & {
+      support?: SupportClaim;
+      mustChangePassword?: boolean;
+    } = {
       id: user.id,
       restaurantId: user.restaurantId,
       name: user.name,
       roleId: user.roleId,
       roleName: user.role.name,
       permissions: effectivePermissions(user),
+      ...(user.mustChangePassword ? { mustChangePassword: true } : {}),
     };
     if (payload.sup) {
       session.support = await resolveSupportClaim(

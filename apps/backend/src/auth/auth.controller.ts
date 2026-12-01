@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Post,
@@ -20,6 +21,7 @@ import {
 } from '@maxora/types';
 import { Throttle } from '@nestjs/throttler';
 import type { Response } from 'express';
+import { AuditService } from '../audit/audit.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
@@ -48,6 +50,7 @@ export class AuthController {
   constructor(
     private readonly authService: AuthService,
     private readonly twoFactor: TwoFactorService,
+    private readonly audit: AuditService,
   ) {}
 
   // Tighter than the app-wide default — unauthenticated and creates a full
@@ -124,6 +127,37 @@ export class AuthController {
       secure: isCookieSecure(),
     });
     return { ok: true };
+  }
+
+  // Change my own password. Also how a temporary password (set by a Super Admin) is replaced.
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('change-password')
+  async changePassword(
+    @CurrentUser() user: SessionUser & { support?: unknown },
+    @Body() body: { currentPassword?: unknown; newPassword?: unknown },
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    // A Super Admin looking in through support access must never change the owner's password.
+    if (user.support) {
+      throw new ForbiddenException('Not available in support mode.');
+    }
+    const { token, user: fresh } = await this.authService.changePassword(
+      user.id,
+      typeof body?.currentPassword === 'string' ? body.currentPassword : '',
+      typeof body?.newPassword === 'string' ? body.newPassword : '',
+    );
+    this.setSessionCookie(res, token);
+    await this.audit
+      .record({
+        userId: user.id,
+        action: 'PASSWORD_CHANGE',
+        entity: 'User',
+        entityId: user.id,
+        metadata: {},
+      })
+      .catch(() => undefined);
+    return { user: fresh };
   }
 
   @Post('logout')

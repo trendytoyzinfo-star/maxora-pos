@@ -1,4 +1,4 @@
-import { isRevoked } from './jwt.strategy';
+import { isPasswordChangeAllowedPath, isRevoked } from './jwt.strategy';
 
 describe('isRevoked', () => {
   const at = new Date('2026-11-14T10:00:00.500Z');
@@ -17,5 +17,21 @@ describe('isRevoked', () => {
   });
   it('revokes a token with no issue time once a revocation exists', () => {
     expect(isRevoked(undefined, at)).toBe(true);
+  });
+});
+
+describe('isPasswordChangeAllowedPath', () => {
+  it('lets the "who am I" and "change password" calls through', () => {
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/me')).toBe(true);
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/change-password')).toBe(true);
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/me?x=1')).toBe(true);
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/me/')).toBe(true);
+  });
+  it('holds back everything else', () => {
+    expect(isPasswordChangeAllowedPath('/api/v1/orders')).toBe(false);
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/2fa/setup')).toBe(false);
+    expect(isPasswordChangeAllowedPath('/api/v1/users/me')).toBe(false);
+    expect(isPasswordChangeAllowedPath('/api/v1/auth/me/../../orders')).toBe(false);
+    expect(isPasswordChangeAllowedPath(undefined)).toBe(false);
   });
 });

@@ -64,7 +64,59 @@ const sessionUser = {
   permissions: [],
 };
 
-function build(opts: { platformUsers?: Array<typeof platformUser>; require2fa?: boolean } = {}) {
+type LockoutRow = { key: string; failedCount: number; lockedUntil: Date | null };
+
+/** A tiny stand-in for the auth_lockouts table, shared between "restarts". */
+function fakeLockoutStore() {
+  const rows = new Map<string, LockoutRow>();
+  return {
+    rows,
+    findUnique: jest.fn(async ({ where }: { where: { key: string } }) => {
+      const r = rows.get(where.key);
+      return r ? { ...r } : null;
+    }),
+    upsert: jest.fn(
+      async ({
+        where,
+        create,
+        update,
+      }: {
+        where: { key: string };
+        create: { key: string; failedCount: number };
+        update: { failedCount: { increment: number } };
+      }) => {
+        const r = rows.get(where.key);
+        if (!r) {
+          const fresh: LockoutRow = { key: create.key, failedCount: create.failedCount, lockedUntil: null };
+          rows.set(fresh.key, fresh);
+          return { ...fresh };
+        }
+        r.failedCount += update.failedCount.increment;
+        return { ...r };
+      },
+    ),
+    update: jest.fn(
+      async ({ where, data }: { where: { key: string }; data: Partial<LockoutRow> }) => {
+        const r = rows.get(where.key);
+        if (!r) throw new Error('missing row');
+        Object.assign(r, data);
+        return { ...r };
+      },
+    ),
+    deleteMany: jest.fn(async ({ where }: { where: { key?: string } }) => {
+      if (where.key !== undefined) rows.delete(where.key);
+      return { count: 0 };
+    }),
+  };
+}
+
+function build(
+  opts: {
+    platformUsers?: Array<typeof platformUser>;
+    require2fa?: boolean;
+    lockout?: ReturnType<typeof fakeLockoutStore>;
+  } = {},
+) {
   const users = opts.platformUsers ?? [platformUser];
   const rawDb = {
     findUserByEmail: jest.fn(async (e: string) => users.find((u) => u.email === e) ?? null),
@@ -99,7 +151,10 @@ function build(opts: { platformUsers?: Array<typeof platformUser>; require2fa?: 
     }),
     pinLogin: jest.fn().mockRejectedValue(new UnauthorizedException('Incorrect PIN')),
   };
-  const prisma = { user: { findMany: jest.fn().mockResolvedValue([]) } };
+  const prisma = {
+    user: { findMany: jest.fn().mockResolvedValue([]) },
+    ...(opts.lockout ? { authLockout: opts.lockout } : {}),
+  };
   const audit = { record: jest.fn().mockResolvedValue(undefined) };
 
   const svc = new UnifiedAuthService(
@@ -209,6 +264,51 @@ describe('UnifiedAuthService', () => {
       for (let i = 0; i < 5; i++) {
         await svc.login(dto(id, `bad-${i}`)).catch(() => undefined);
       }
+    }
+    const err = await svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    expect((err as UnauthorizedException).message).toBe(GENERIC);
+  });
+
+  it('lockout is stored in the database, so a backend restart does not clear it', async () => {
+    const store = fakeLockoutStore();
+    const first = build({ lockout: store });
+    for (let i = 0; i < 5; i++) {
+      await first.svc.login(dto(RESTAURANT_EMAIL, `bad-${i}`)).catch(() => undefined);
+    }
+    expect(store.rows.get(RESTAURANT_EMAIL.toLowerCase())?.lockedUntil).toBeInstanceOf(Date);
+
+    // A brand-new service sharing the same table = the backend after a restart.
+    const second = build({ lockout: store });
+    const err = await second.svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UnauthorizedException);
+    expect((err as UnauthorizedException).message).toBe(GENERIC);
+  });
+
+  it('a stored lockout ends after its window, and a success clears the counter', async () => {
+    const store = fakeLockoutStore();
+    store.rows.set(RESTAURANT_EMAIL.toLowerCase(), {
+      key: RESTAURANT_EMAIL.toLowerCase(),
+      failedCount: 0,
+      lockedUntil: new Date(Date.now() - 1000),
+    });
+    const { svc } = build({ lockout: store });
+    await expect(svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD))).resolves.toMatchObject({
+      accountType: 'restaurant',
+    });
+    expect(store.rows.has(RESTAURANT_EMAIL.toLowerCase())).toBe(false);
+  });
+
+  it('keeps locking from memory when the lockout table cannot be reached', async () => {
+    const broken = {
+      findUnique: jest.fn().mockRejectedValue(new Error('db down')),
+      upsert: jest.fn().mockRejectedValue(new Error('db down')),
+      update: jest.fn().mockRejectedValue(new Error('db down')),
+      deleteMany: jest.fn().mockRejectedValue(new Error('db down')),
+    };
+    const { svc } = build({ lockout: broken as unknown as ReturnType<typeof fakeLockoutStore> });
+    for (let i = 0; i < 5; i++) {
+      await svc.login(dto(RESTAURANT_EMAIL, `bad-${i}`)).catch(() => undefined);
     }
     const err = await svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(UnauthorizedException);

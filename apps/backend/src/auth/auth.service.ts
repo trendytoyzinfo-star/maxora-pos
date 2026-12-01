@@ -41,6 +41,7 @@ export class AuthService {
     roleId: string;
     role: { name: string; permissions: { permission: { key: string } }[] };
     permissionOverrides?: PermissionSource['permissionOverrides'];
+    mustChangePassword?: boolean;
   }): SessionUser {
     return {
       id: user.id,
@@ -49,7 +50,49 @@ export class AuthService {
       roleId: user.roleId,
       roleName: user.role.name,
       permissions: effectivePermissions(user),
+      // Only present while a temporary password is still in use.
+      ...(user.mustChangePassword ? { mustChangePassword: true } : {}),
     };
+  }
+
+  /**
+   * Change my own password (needs the current one). Ends every other session, clears the
+   * "temporary password" flag and returns a fresh session for this browser.
+   */
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    if (newPassword.length < 10) {
+      throw new BadRequestException('The new password must be at least 10 characters.');
+    }
+    if (newPassword.length > 128) {
+      throw new BadRequestException('The new password is too long.');
+    }
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: permissionInclude,
+    });
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Session no longer valid');
+    }
+    // 400, not 401: a wrong current password must not look like an expired session.
+    if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      throw new BadRequestException('The current password is not correct.');
+    }
+    if (currentPassword === newPassword) {
+      throw new BadRequestException('Choose a password different from the current one.');
+    }
+    if (user.email && newPassword.toLowerCase() === user.email.toLowerCase()) {
+      throw new BadRequestException('The password cannot be your email address.');
+    }
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        passwordHash: await bcrypt.hash(newPassword, 12),
+        mustChangePassword: false,
+        sessionsValidFrom: new Date(),
+      },
+      include: permissionInclude,
+    });
+    return this.issueSession(updated);
   }
 
   /**

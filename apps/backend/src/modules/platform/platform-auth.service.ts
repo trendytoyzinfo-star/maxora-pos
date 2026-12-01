@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Injectable,
   UnauthorizedException,
   ForbiddenException,
@@ -22,6 +23,20 @@ const PLATFORM_ISS = 'maxora-platform';
 const MFA_ISS = 'maxora-platform-mfa';
 
 let dummyHashPromise: Promise<string> | null = null;
+
+/** Rules for a Super Admin password. Returns a message when the password is not good enough. */
+export function platformPasswordProblem(password: string, email?: string): string | null {
+  if (password.length < 12) return 'The new password must be at least 12 characters.';
+  if (password.length > 128) return 'The new password is too long.';
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^A-Za-z0-9]/].filter((re) => re.test(password)).length;
+  if (classes < 3) {
+    return 'Use at least 3 of: lowercase letters, capital letters, numbers, symbols.';
+  }
+  if (email && password.toLowerCase() === email.toLowerCase()) {
+    return 'The password cannot be your email address.';
+  }
+  return null;
+}
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -371,6 +386,44 @@ export class PlatformAuthService {
       actorId,
       action: 'LOGOUT_ALL',
       entity: 'PlatformSession',
+      ip,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Change my own password
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Needs the current password. Every session of this account is ended afterwards (the caller
+   * clears the cookies), so the person signs in again with the new password.
+   */
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+    ip?: string,
+  ): Promise<void> {
+    const user = await this.rawDb.findUserById(userId, `id, email, "passwordHash"`);
+    if (!user?.passwordHash) throw new UnauthorizedException('Session no longer valid');
+
+    // 400, not 401: a wrong current password must not look like an expired session.
+    const ok = await this.verifyPassword(user.passwordHash, currentPassword).catch(() => false);
+    if (!ok) throw new BadRequestException('The current password is not correct.');
+    if (currentPassword === newPassword) {
+      throw new BadRequestException('Choose a password different from the current one.');
+    }
+    const problem = platformPasswordProblem(newPassword, user.email);
+    if (problem) throw new BadRequestException(problem);
+
+    await this.rawDb.updateUser(userId, { passwordHash: await this.hashPassword(newPassword) });
+    await this.rawDb.revokeSessions({ userId });
+    // Never log either password or the hash.
+    await this.audit.record({
+      actorId: userId,
+      action: 'PASSWORD_CHANGED',
+      entity: 'PlatformUser',
+      entityId: userId,
       ip,
     });
   }

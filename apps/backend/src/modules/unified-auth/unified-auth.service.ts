@@ -14,6 +14,7 @@ import { PlatformAuthService } from '../platform/platform-auth.service';
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const MAX_TRACKED_IDENTIFIERS = 5000;
+const STALE_ROW_MS = 24 * 60 * 60 * 1000;
 const GENERIC_ERROR = 'Invalid credentials';
 // Same shape as the one in AuthService.login — a bcrypt compare that always fails but costs the same.
 const DUMMY_BCRYPT_HASH =
@@ -36,13 +37,15 @@ type RestaurantOutcome =
  * It only ROUTES to the two existing, separate auth systems — it does not
  * change either one. Platform accounts keep their own JWT secret, cookies and
  * audit log; restaurant accounts keep AuthService.login / pinLogin unchanged.
- * The lockout below lives only here (in memory, keyed by the typed identifier,
+ * The lockout below lives only here (in the database, keyed by the typed identifier,
  * so unknown identifiers lock exactly like real ones and reveal nothing).
  */
 @Injectable()
 export class UnifiedAuthService {
   private readonly logger = new Logger(UnifiedAuthService.name);
+  // Fallback counters, used only when the auth_lockouts table cannot be reached.
   private readonly failures = new Map<string, { count: number; lockedUntil: number }>();
+  private storeWarned = false;
 
   constructor(
     private readonly platform: PlatformAuthService,
@@ -54,7 +57,7 @@ export class UnifiedAuthService {
   async login(dto: UnifiedLoginDto, ip?: string, userAgent?: string): Promise<UnifiedLoginResult> {
     const id = dto.identifier.trim();
     const key = id.toLowerCase();
-    const locked = this.isLocked(key);
+    const locked = await this.isLocked(key);
 
     // --- Platform leg: email + password only. Always spends one real Argon2
     // verify (a dummy hash when the account is missing / unusable / not in
@@ -82,7 +85,7 @@ export class UnifiedAuthService {
           `Identifier ${this.mask(id)} matches BOTH a platform and a restaurant account with the same credentials; platform account takes priority.`,
         );
       }
-      this.failures.delete(key);
+      await this.clearFailures(key);
       return {
         accountType: 'platform',
         result: await this.platform.completeLogin(platformUser, ip, userAgent),
@@ -90,7 +93,7 @@ export class UnifiedAuthService {
     }
 
     if (restaurant.kind === 'ok') {
-      this.failures.delete(key);
+      await this.clearFailures(key);
       await this.auditRestaurantLogin(restaurant.user.id, ip);
       return { accountType: 'restaurant', token: restaurant.token, user: restaurant.user };
     }
@@ -103,7 +106,7 @@ export class UnifiedAuthService {
 
     // --- Failure: same message, no hint which side (if any) knew the account.
     if (platformUser) await this.platform.recordFailure(platformUser, ip, userAgent);
-    const justLocked = this.recordFailure(key);
+    const justLocked = await this.recordFailure(key);
     if (justLocked && !platformUser) {
       await this.audit
         .record({
@@ -182,9 +185,74 @@ export class UnifiedAuthService {
       .catch(() => undefined);
   }
 
-  // --- in-memory lockout (unified-login only) --------------------------------
+  // --- lockout (unified-login only) -------------------------------------------
+  // Kept in the database (auth_lockouts) so a backend restart does not clear it.
+  // If the table cannot be reached the old in-memory counter takes over, so a
+  // database hiccup never turns lockout off. The key is the typed identifier,
+  // lower-cased; it never holds a password.
 
-  private isLocked(key: string): boolean {
+  private warnStoreDown(err: unknown) {
+    if (this.storeWarned) return;
+    this.storeWarned = true;
+    // error, not warn: the lockout is running in a degraded mode and someone should look.
+    this.logger.error(
+      `Lockout store unavailable, using in-memory counters (${err instanceof Error ? err.message : 'unknown error'})`,
+    );
+  }
+
+  private async isLocked(key: string): Promise<boolean> {
+    try {
+      const row = await this.prisma.authLockout.findUnique({ where: { key } });
+      if (!row?.lockedUntil) return false;
+      if (row.lockedUntil.getTime() > Date.now()) return true;
+      await this.prisma.authLockout.deleteMany({ where: { key } }); // window over
+      return false;
+    } catch (err) {
+      this.warnStoreDown(err);
+      return this.memIsLocked(key);
+    }
+  }
+
+  /** Returns true when this failure triggered the lockout. */
+  private async recordFailure(key: string): Promise<boolean> {
+    try {
+      const row = await this.prisma.authLockout.upsert({
+        where: { key },
+        create: { key, failedCount: 1 },
+        update: { failedCount: { increment: 1 } },
+      });
+      // Now and then drop stale rows (typos and unknown IDs that never reached the limit).
+      if (Math.random() < 0.02) {
+        await this.prisma.authLockout
+          .deleteMany({ where: { updatedAt: { lt: new Date(Date.now() - STALE_ROW_MS) } } })
+          .catch(() => undefined);
+      }
+      if (row.failedCount >= MAX_FAILED_ATTEMPTS) {
+        await this.prisma.authLockout.update({
+          where: { key },
+          data: { failedCount: 0, lockedUntil: new Date(Date.now() + LOCKOUT_MS) },
+        });
+        return true;
+      }
+      return false;
+    } catch (err) {
+      this.warnStoreDown(err);
+      return this.memRecordFailure(key);
+    }
+  }
+
+  private async clearFailures(key: string): Promise<void> {
+    this.failures.delete(key);
+    try {
+      await this.prisma.authLockout.deleteMany({ where: { key } });
+    } catch (err) {
+      this.warnStoreDown(err);
+    }
+  }
+
+  // --- in-memory fallback ------------------------------------------------------
+
+  private memIsLocked(key: string): boolean {
     const f = this.failures.get(key);
     if (!f) return false;
     if (f.lockedUntil && f.lockedUntil > Date.now()) return true;
@@ -192,8 +260,7 @@ export class UnifiedAuthService {
     return false;
   }
 
-  /** Returns true when this failure triggered the lockout. */
-  private recordFailure(key: string): boolean {
+  private memRecordFailure(key: string): boolean {
     if (this.failures.size >= MAX_TRACKED_IDENTIFIERS) this.purgeExpired();
     const f = this.failures.get(key) ?? { count: 0, lockedUntil: 0 };
     f.count += 1;

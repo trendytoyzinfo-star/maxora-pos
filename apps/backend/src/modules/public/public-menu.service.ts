@@ -39,6 +39,11 @@ export class PublicMenuService {
       },
     });
     if (!table) throw new NotFoundException('This QR code is not recognized');
+    // A suspended or deleted restaurant takes no guest orders either.
+    const restaurantStatus = table.floor.branch.restaurant.status;
+    if (restaurantStatus === 'SUSPENDED' || restaurantStatus === 'DELETED') {
+      throw new NotFoundException('This QR code is not available right now');
+    }
     return table;
   }
 

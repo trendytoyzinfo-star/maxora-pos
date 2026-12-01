@@ -94,6 +94,27 @@ describe('PublicKioskService', () => {
         NotFoundException,
       );
     });
+
+    it('is not available while the restaurant is suspended or deleted', async () => {
+      const { service, prisma, ordersService } = build();
+      for (const status of ['SUSPENDED', 'DELETED']) {
+        prisma.branch.findUnique.mockResolvedValueOnce({
+          ...branch,
+          restaurant: { ...branch.restaurant, status },
+        });
+        await expect(service.getMenu(TOKEN)).rejects.toBeInstanceOf(
+          NotFoundException,
+        );
+      }
+      prisma.branch.findUnique.mockResolvedValueOnce({
+        ...branch,
+        restaurant: { ...branch.restaurant, status: 'SUSPENDED' },
+      });
+      await expect(service.createOrder(TOKEN, dto())).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(ordersService.createOrder).not.toHaveBeenCalled();
+    });
   });
 
   describe('createOrder', () => {

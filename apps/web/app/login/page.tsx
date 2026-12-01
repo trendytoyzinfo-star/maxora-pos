@@ -122,6 +122,11 @@ export default function LoginPage() {
             router.push("/platform/dashboard");
             return;
           }
+          // A temporary password (set by the Super Admin) must be replaced before anything else.
+          if ((data.user as unknown as { mustChangePassword?: boolean }).mustChangePassword) {
+            router.push("/change-password");
+            return;
+          }
           // A delivery rider has no back-office screens: open their deliveries.
           const rider =
             data.user.roleName === "DELIVERY_STAFF" && data.user.permissions.includes("delivery.rider");

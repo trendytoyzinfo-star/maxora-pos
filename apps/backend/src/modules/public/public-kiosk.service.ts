@@ -40,6 +40,11 @@ export class PublicKioskService {
     if (!branch || !branch.isActive) {
       throw new NotFoundException('This kiosk is not available');
     }
+    // A suspended or deleted restaurant's kiosk stops taking orders.
+    const restaurantStatus = branch.restaurant.status;
+    if (restaurantStatus === 'SUSPENDED' || restaurantStatus === 'DELETED') {
+      throw new NotFoundException('This kiosk is not available');
+    }
     return branch;
   }
 

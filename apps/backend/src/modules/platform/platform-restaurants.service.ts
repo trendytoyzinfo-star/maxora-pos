@@ -295,6 +295,8 @@ export class PlatformRestaurantsService {
           email: dto.ownerEmail,
           phone: dto.ownerPhone ?? null,
           passwordHash,
+          // The password above is a temporary one, shown once to the Super Admin.
+          mustChangePassword: true,
         },
       });
 

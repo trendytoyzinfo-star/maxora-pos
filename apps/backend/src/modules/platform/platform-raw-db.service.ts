@@ -108,6 +108,7 @@ export class PlatformRawDb {
     if (data.failedAttempts !== undefined) { sets.push(`"failedAttempts" = $${idx++}`); vals.push(data.failedAttempts); }
     if (data.lockedUntil !== undefined) { sets.push(`"lockedUntil" = $${idx++}`); vals.push(data.lockedUntil); }
     if (data.status !== undefined) { sets.push(`status = $${idx++}`); vals.push(data.status); }
+    if (data.passwordHash !== undefined) { sets.push(`"passwordHash" = $${idx++}`); vals.push(data.passwordHash); }
     if (data.lastLoginAt !== undefined) { sets.push(`"lastLoginAt" = $${idx++}`); vals.push(data.lastLoginAt); }
     if (data.twoFactorSecret !== undefined) { sets.push(`"twoFactorSecret" = $${idx++}`); vals.push(data.twoFactorSecret); }
     if (data.twoFactorEnabled !== undefined) { sets.push(`"twoFactorEnabled" = $${idx++}`); vals.push(data.twoFactorEnabled); }

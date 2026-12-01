@@ -340,3 +340,58 @@ describe('PlatformAuditService structural test', () => {
     expect(typeof PlatformAuditService.prototype.list).toBe('function');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Change my own password
+// ---------------------------------------------------------------------------
+
+describe('PlatformAuthService.changePassword', () => {
+  const GOOD_NEW = 'Brand-New-Passw0rd!';
+
+  function setup(currentMatches = true) {
+    const rawDb = makeRawDb({
+      findUserById: jest
+        .fn()
+        .mockResolvedValue({ id: 'u1', email: 'sample1@gmail.com', passwordHash: '$argon2id$old' }),
+    });
+    mockVerify.mockResolvedValue(currentMatches);
+    const { authSvc } = buildServices(rawDb);
+    return { rawDb, authSvc };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('saves the new hash, ends every session and audits without any password', async () => {
+    const { rawDb, authSvc } = setup();
+    await authSvc.changePassword('u1', 'Old-Passw0rd!x', GOOD_NEW, '1.2.3.4');
+    expect(rawDb.updateUser).toHaveBeenCalledWith('u1', { passwordHash: '$argon2id$hashed' });
+    expect(rawDb.revokeSessions).toHaveBeenCalledWith({ userId: 'u1' });
+    const logged = JSON.stringify(rawDb.createAuditLog.mock.calls);
+    expect(logged).toContain('PASSWORD_CHANGED');
+    expect(logged).not.toContain(GOOD_NEW);
+    expect(logged).not.toContain('$argon2id');
+  });
+
+  it('refuses a wrong current password without touching anything', async () => {
+    const { rawDb, authSvc } = setup(false);
+    await expect(authSvc.changePassword('u1', 'nope', GOOD_NEW)).rejects.toThrow(
+      'The current password is not correct.',
+    );
+    expect(rawDb.updateUser).not.toHaveBeenCalled();
+    expect(rawDb.revokeSessions).not.toHaveBeenCalled();
+  });
+
+  it('refuses weak passwords and the same password again', async () => {
+    const { rawDb, authSvc } = setup();
+    await expect(authSvc.changePassword('u1', 'Old-Passw0rd!x', 'short1A!')).rejects.toThrow(
+      'at least 12 characters',
+    );
+    await expect(authSvc.changePassword('u1', 'Old-Passw0rd!x', 'alllowercaseletters')).rejects.toThrow(
+      'at least 3 of',
+    );
+    await expect(authSvc.changePassword('u1', GOOD_NEW, GOOD_NEW)).rejects.toThrow('different');
+    expect(rawDb.updateUser).not.toHaveBeenCalled();
+  });
+});
