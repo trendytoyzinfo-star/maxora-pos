@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
+import { BrandLogo } from "@/components/ui/brand-logo";
 import {
   planButton,
   planCard,
@@ -18,6 +19,15 @@ interface Settings {
   address: string | null;
   invoicePrefix: string;
   graceDays: number;
+  letterhead?: Letterhead;
+}
+interface Letterhead {
+  brandName: string | null;
+  phone: string | null;
+  email: string | null;
+  website: string | null;
+  upiId: string | null;
+  bankDetails: string | null;
 }
 interface Summary {
   mrrInr: number;
@@ -246,6 +256,7 @@ export default function CollectionsPage() {
       {detail && (
         <InvoiceDetail
           invoice={detail}
+          settings={summary?.settings ?? null}
           canWrite={canWrite}
           onClose={() => setDetail(null)}
           onChanged={(inv) => { setDetail(inv); void load(); }}
@@ -310,8 +321,8 @@ function CreateInvoice({ onClose, onDone }: { onClose: () => void; onDone: (i: I
 }
 
 function InvoiceDetail({
-  invoice, canWrite, onClose, onChanged,
-}: { invoice: Invoice; canWrite: boolean; onClose: () => void; onChanged: (i: Invoice) => void }) {
+  invoice, settings, canWrite, onClose, onChanged,
+}: { invoice: Invoice; settings: Settings | null; canWrite: boolean; onClose: () => void; onChanged: (i: Invoice) => void }) {
   const [mode, setMode] = useState<null | "pay" | "void">(null);
   const [amount, setAmount] = useState("");
   const [method, setMethod] = useState("UPI");
@@ -337,66 +348,9 @@ function InvoiceDetail({
     }
   };
 
-  const line = (l: string, v: string, bold = false) => (
-    <div style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", fontWeight: bold ? 700 : 400, color: "var(--plt-text)", fontSize: 14 }}>
-      <span>{l}</span><span>{v}</span>
-    </div>
-  );
-
   return (
     <Modal title={invoice.number} onClose={onClose}>
-      <style>{`@media print { body * { visibility: hidden !important; } .invoice-print, .invoice-print * { visibility: visible !important; } .invoice-print { position: absolute; left: 0; top: 0; width: 100%; color: #000 !important; background: #fff !important; padding: 24px; } .no-print { display: none !important; } }`}</style>
-
-      <div className="invoice-print">
-        <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 12 }}>
-          <div style={{ color: "var(--plt-text)", fontSize: 13 }}>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>{invoice.gstApplied ? "Tax Invoice" : "Bill of Supply"}</div>
-            <div>{invoice.supplierName ?? ""}</div>
-            <div style={{ color: "var(--plt-muted)" }}>{invoice.supplierAddress ?? ""}</div>
-            {invoice.supplierGstin && <div>GSTIN: {invoice.supplierGstin}</div>}
-          </div>
-          <div style={{ color: "var(--plt-text)", fontSize: 13, textAlign: "right" }}>
-            <div>No: <b>{invoice.number}</b></div>
-            <div>Issued: {day(invoice.issuedAt)}</div>
-            <div>Due: {day(invoice.dueAt)}</div>
-            <div className="no-print" style={{ marginTop: 6 }}><Badge {...st} /></div>
-          </div>
-        </div>
-
-        <div style={{ margin: "16px 0", color: "var(--plt-text)", fontSize: 13 }}>
-          <div style={{ color: "var(--plt-muted)" }}>Billed to</div>
-          <div style={{ fontWeight: 600 }}>{invoice.customerName}</div>
-          {invoice.customerGstin && <div>GSTIN: {invoice.customerGstin}</div>}
-          <div style={{ marginTop: 6 }}>
-            {invoice.planName ? `${invoice.planName} plan, ` : ""}{day(invoice.periodStart)} to {day(invoice.periodEnd)}
-          </div>
-        </div>
-
-        <div style={{ borderTop: "1px solid var(--plt-border)", paddingTop: 8 }}>
-          {line("Amount", inr(invoice.subtotalPaise))}
-          {invoice.cgstPaise > 0 && line("CGST 9%", inr(invoice.cgstPaise))}
-          {invoice.sgstPaise > 0 && line("SGST 9%", inr(invoice.sgstPaise))}
-          {invoice.igstPaise > 0 && line("IGST 18%", inr(invoice.igstPaise))}
-          {line("Total", inr(invoice.totalPaise), true)}
-          {invoice.paidPaise > 0 && line("Paid", inr(invoice.paidPaise))}
-          {invoice.status !== "VOID" && line("Balance due", inr(balance), true)}
-        </div>
-        {invoice.status === "VOID" && (
-          <p style={{ color: "var(--plt-muted)", fontSize: 13 }}>Void. Reason: {invoice.voidReason}</p>
-        )}
-      </div>
-
-      {!!invoice.payments?.length && (
-        <div className="no-print" style={{ marginTop: 16 }}>
-          <div style={{ fontSize: 12, color: "var(--plt-muted)", marginBottom: 6 }}>Payments</div>
-          {invoice.payments.map((p) => (
-            <div key={p.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--plt-text)", padding: "4px 0" }}>
-              <span>{day(p.receivedAt)} · {p.method}{p.reference ? ` · ${p.reference}` : ""}</span>
-              <span>{inr(p.amountPaise)}</span>
-            </div>
-          ))}
-        </div>
-      )}
+      <InvoiceLetterhead invoice={invoice} settings={settings} balance={balance} status={st} />
 
       <div className="no-print" style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 20 }}>
         <button onClick={() => window.print()} style={planButton}>Print</button>
@@ -436,5 +390,216 @@ function InvoiceDetail({
       )}
       {error && <p role="alert" className="no-print" style={{ color: "var(--plt-danger, #ef4444)", fontSize: 13 }}>{error}</p>}
     </Modal>
+  );
+}
+
+// ── Printable letterhead ───────────────────────────────────────────────────
+// Always rendered as white paper (same on dark and light theme) so the screen
+// preview matches what prints. Colours are forced in print with
+// print-color-adjust so the navy band and gold accents survive.
+
+const NAVY = "#0B1220";
+const GOLD = "#D4AF37";
+const INK = "#1F2937";
+const MUTED = "#6B7280";
+const LINE = "#E5E7EB";
+
+const PRINT_CSS = `
+.invoice-paper { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media print {
+  @page { size: A4; margin: 0; }
+  html, body { background: #fff !important; }
+  body * { visibility: hidden !important; }
+  .invoice-paper, .invoice-paper * { visibility: visible !important; }
+  .invoice-paper {
+    position: absolute !important; left: 0; top: 0;
+    width: 210mm !important; min-height: 297mm;
+    margin: 0 !important; border: none !important; border-radius: 0 !important; box-shadow: none !important;
+  }
+  .no-print { display: none !important; }
+}`;
+
+const STATUS_PRINT: Record<string, { bg: string; fg: string }> = {
+  PAID: { bg: "#DCFCE7", fg: "#166534" },
+  PARTIAL: { bg: "#FEF3C7", fg: "#92400E" },
+  ISSUED: { bg: "#DBEAFE", fg: "#1E40AF" },
+  OVERDUE: { bg: "#FEE2E2", fg: "#991B1B" },
+  VOID: { bg: "#F3F4F6", fg: "#4B5563" },
+};
+
+function InvoiceLetterhead({
+  invoice, settings, balance, status,
+}: { invoice: Invoice; settings: Settings | null; balance: number; status: { text: string } }) {
+  const lh = settings?.letterhead;
+  const companyName = invoice.supplierName || lh?.brandName || "Maxora";
+  const contact = [lh?.phone, lh?.email, lh?.website].filter(Boolean) as string[];
+  const pill = STATUS_PRINT[status.text] ?? STATUS_PRINT.ISSUED;
+  const isVoid = invoice.status === "VOID";
+  const hasPayInfo = !isVoid && balance > 0 && !!(lh?.upiId || lh?.bankDetails);
+
+  const label: React.CSSProperties = { fontSize: 10, letterSpacing: 1.2, textTransform: "uppercase", color: MUTED, fontWeight: 700 };
+  const cell: React.CSSProperties = { padding: "10px 12px", fontSize: 13, color: INK, borderBottom: `1px solid ${LINE}` };
+  const head: React.CSSProperties = { padding: "9px 12px", fontSize: 11, letterSpacing: 0.8, textTransform: "uppercase", color: "#fff", fontWeight: 700, textAlign: "left" };
+  const row = (l: string, v: string) => (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: 16, padding: "6px 12px", fontSize: 13, color: INK }}>
+      <span style={{ color: MUTED }}>{l}</span><span>{v}</span>
+    </div>
+  );
+
+  return (
+    <div
+      className="invoice-paper"
+      style={{
+        position: "relative", background: "#fff", color: INK, borderRadius: 10, overflow: "hidden",
+        border: `1px solid ${LINE}`, fontFamily: "inherit", display: "flex", flexDirection: "column",
+      }}
+    >
+      <style>{PRINT_CSS}</style>
+
+      {isVoid && (
+        <div aria-hidden style={{
+          position: "absolute", inset: 0, display: "flex", alignItems: "center", justifyContent: "center",
+          pointerEvents: "none", zIndex: 1,
+        }}>
+          <span style={{ fontSize: 120, fontWeight: 900, color: "rgba(220,38,38,.12)", transform: "rotate(-28deg)", letterSpacing: 12 }}>VOID</span>
+        </div>
+      )}
+
+      {/* Header band */}
+      <div style={{ background: NAVY, color: "#fff", padding: "22px 28px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
+        <BrandLogo variant="full" width={150} alt={companyName} />
+        <div style={{ textAlign: "right", fontSize: 12, lineHeight: 1.6, maxWidth: 340 }}>
+          <div style={{ fontSize: 16, fontWeight: 700, color: GOLD, letterSpacing: 0.3 }}>{companyName}</div>
+          {invoice.supplierAddress && <div style={{ color: "#CBD5E1", whiteSpace: "pre-line" }}>{invoice.supplierAddress}</div>}
+          {contact.length > 0 && <div style={{ color: "#CBD5E1" }}>{contact.join("  ·  ")}</div>}
+          {invoice.supplierGstin && <div style={{ color: "#fff", fontWeight: 600 }}>GSTIN: {invoice.supplierGstin}</div>}
+        </div>
+      </div>
+      <div style={{ height: 5, background: `linear-gradient(90deg, ${GOLD}, #F5E7A8 60%, ${GOLD})` }} />
+
+      <div style={{ padding: "26px 28px 20px", flex: 1, position: "relative", zIndex: 2 }}>
+        {/* Title + meta */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontSize: 24, fontWeight: 800, color: NAVY, letterSpacing: 2 }}>
+              {invoice.gstApplied ? "TAX INVOICE" : "BILL OF SUPPLY"}
+            </div>
+            <span style={{
+              display: "inline-block", marginTop: 8, padding: "3px 12px", borderRadius: 999,
+              background: pill.bg, color: pill.fg, fontSize: 11, fontWeight: 800, letterSpacing: 1,
+            }}>{status.text}</span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "auto auto", columnGap: 16, rowGap: 4, fontSize: 13 }}>
+            <span style={{ color: MUTED }}>Invoice no.</span><b style={{ color: NAVY }}>{invoice.number}</b>
+            <span style={{ color: MUTED }}>Issue date</span><span>{day(invoice.issuedAt)}</span>
+            <span style={{ color: MUTED }}>Due date</span><span>{day(invoice.dueAt)}</span>
+          </div>
+        </div>
+
+        {/* Billed to + period */}
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14, marginTop: 22 }}>
+          <div style={{ background: "#F8FAFC", borderLeft: `4px solid ${GOLD}`, borderRadius: 6, padding: "12px 14px" }}>
+            <div style={label}>Billed to</div>
+            <div style={{ fontSize: 15, fontWeight: 700, color: NAVY, marginTop: 4 }}>{invoice.customerName}</div>
+            {invoice.customerGstin && <div style={{ fontSize: 12, marginTop: 2 }}>GSTIN: {invoice.customerGstin}</div>}
+          </div>
+          <div style={{ background: "#F8FAFC", borderLeft: `4px solid ${NAVY}`, borderRadius: 6, padding: "12px 14px" }}>
+            <div style={label}>Subscription period</div>
+            <div style={{ fontSize: 14, fontWeight: 600, marginTop: 4 }}>{day(invoice.periodStart)} – {day(invoice.periodEnd)}</div>
+            {invoice.planName && <div style={{ fontSize: 12, marginTop: 2, color: MUTED }}>{invoice.planName} plan · billed monthly</div>}
+          </div>
+        </div>
+
+        {/* Items */}
+        <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 22 }}>
+          <thead>
+            <tr style={{ background: NAVY }}>
+              <th style={{ ...head, width: 36 }}>#</th>
+              <th style={head}>Description</th>
+              <th style={{ ...head, textAlign: "right" }}>Amount</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td style={cell}>1</td>
+              <td style={cell}>
+                <div style={{ fontWeight: 600 }}>Maxora POS subscription{invoice.planName ? ` — ${invoice.planName} plan` : ""}</div>
+                <div style={{ fontSize: 12, color: MUTED }}>{day(invoice.periodStart)} to {day(invoice.periodEnd)}</div>
+              </td>
+              <td style={{ ...cell, textAlign: "right" }}>{inr(invoice.subtotalPaise)}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        {/* Totals */}
+        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+          <div style={{ width: "min(320px, 100%)" }}>
+            {row("Subtotal", inr(invoice.subtotalPaise))}
+            {invoice.cgstPaise > 0 && row("CGST 9%", inr(invoice.cgstPaise))}
+            {invoice.sgstPaise > 0 && row("SGST 9%", inr(invoice.sgstPaise))}
+            {invoice.igstPaise > 0 && row("IGST 18%", inr(invoice.igstPaise))}
+            <div style={{
+              display: "flex", justifyContent: "space-between", padding: "10px 12px", marginTop: 4,
+              background: NAVY, color: "#fff", borderRadius: 6, fontWeight: 800, fontSize: 15,
+            }}>
+              <span>Total</span><span style={{ color: GOLD }}>{inr(invoice.totalPaise)}</span>
+            </div>
+            {invoice.paidPaise > 0 && row("Paid", `− ${inr(invoice.paidPaise)}`)}
+            {!isVoid && (
+              <div style={{ display: "flex", justifyContent: "space-between", padding: "8px 12px", fontWeight: 800, fontSize: 14, color: balance > 0 ? "#B91C1C" : "#166534", borderTop: `2px solid ${LINE}`, marginTop: 4 }}>
+                <span>Balance due</span><span>{inr(balance)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {isVoid && (
+          <p style={{ fontSize: 13, color: "#991B1B", marginTop: 12 }}>This invoice is void. Reason: {invoice.voidReason}</p>
+        )}
+
+        {/* Payments received */}
+        {!!invoice.payments?.length && (
+          <div style={{ marginTop: 22 }}>
+            <div style={label}>Payments received</div>
+            <table style={{ width: "100%", borderCollapse: "collapse", marginTop: 6 }}>
+              <tbody>
+                {invoice.payments.map((p) => (
+                  <tr key={p.id}>
+                    <td style={{ ...cell, padding: "7px 0" }}>{day(p.receivedAt)}</td>
+                    <td style={{ ...cell, padding: "7px 0" }}>{p.method}{p.reference ? ` · ${p.reference}` : ""}</td>
+                    <td style={{ ...cell, padding: "7px 0", textAlign: "right" }}>{inr(p.amountPaise)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Pay-to + signatory */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", gap: 20, flexWrap: "wrap", marginTop: 28 }}>
+          <div style={{ fontSize: 12, lineHeight: 1.7, maxWidth: 360 }}>
+            {hasPayInfo && (
+              <>
+                <div style={label}>Payment details</div>
+                {lh?.upiId && <div>UPI: <b>{lh.upiId}</b></div>}
+                {lh?.bankDetails && <div style={{ whiteSpace: "pre-line" }}>{lh.bankDetails}</div>}
+                <div style={{ color: MUTED }}>Please mention <b>{invoice.number}</b> as the reference.</div>
+              </>
+            )}
+          </div>
+          <div style={{ textAlign: "center", fontSize: 12, minWidth: 180 }}>
+            <div style={{ fontWeight: 700, color: NAVY }}>For {companyName}</div>
+            <div style={{ height: 36 }} />
+            <div style={{ borderTop: `1px solid ${INK}`, paddingTop: 4, color: MUTED }}>Authorised signatory</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Footer band */}
+      <div style={{ borderTop: `3px solid ${GOLD}`, background: NAVY, color: "#CBD5E1", padding: "10px 28px", fontSize: 11, display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <span style={{ color: GOLD, fontWeight: 700 }}>Thank you for your business</span>
+        <span>This is a computer-generated invoice.</span>
+      </div>
+    </div>
   );
 }

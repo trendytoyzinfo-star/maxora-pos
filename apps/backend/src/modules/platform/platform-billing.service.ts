@@ -106,6 +106,20 @@ export class PlatformBillingService {
       stateCode: s.stateCode,
       invoicePrefix: s.prefix,
       graceDays: this.graceDays(),
+      letterhead: this.letterhead(),
+    };
+  }
+
+  /** Contact and payment lines printed on the invoice letterhead (env, all optional). */
+  private letterhead() {
+    const get = (key: string) => (this.config.get<string>(key) ?? '').trim() || null;
+    return {
+      brandName: get('PLATFORM_BRAND_NAME'),
+      phone: get('PLATFORM_PHONE'),
+      email: get('PLATFORM_EMAIL'),
+      website: get('PLATFORM_WEBSITE'),
+      upiId: get('PLATFORM_UPI_ID'),
+      bankDetails: get('PLATFORM_BANK_DETAILS'),
     };
   }
 
