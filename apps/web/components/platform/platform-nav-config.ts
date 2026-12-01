@@ -116,7 +116,7 @@ export const NAV_GROUPS: NavGroup[] = [
         label: "SaaS collections",
         href: "/platform/revenue/collections",
         icon: "CreditCard",
-        roles: ["SUPER_ADMIN", "PLATFORM_ADMIN", "BILLING_MANAGER"],
+        roles: ["SUPER_ADMIN", "PLATFORM_ADMIN", "BILLING_MANAGER", "ANALYST"],
       },
       {
         label: "SaaS plans",

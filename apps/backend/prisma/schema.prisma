@@ -58,6 +58,8 @@ model Restaurant {
   deletedAt    DateTime?
   planId       String?
   trialEndsAt  DateTime?
+  // CURRENT, OVERDUE or GRACE. Set by the SaaS collections job; never blocks the POS by itself.
+  billingStatus String @default("CURRENT")
   notes        String?
   // The restaurant's own branding, shown in the app shell (sidebar header,
   // login screen) in place of the Maxora POS product mark — this is
@@ -3864,6 +3866,67 @@ model SaasPlan {
   createdAt       DateTime @default(now())
 
   @@map("saas_plans")
+}
+
+model SaasInvoiceCounter {
+  fy     String @id
+  lastNo Int    @default(0)
+
+  @@map("saas_invoice_counters")
+}
+
+model SaasInvoice {
+  id                String    @id @default(cuid())
+  number            String    @unique
+  restaurantId      String
+  planName          String?
+  periodStart       DateTime
+  periodEnd         DateTime
+  subtotalPaise     Int
+  cgstPaise         Int       @default(0)
+  sgstPaise         Int       @default(0)
+  igstPaise         Int       @default(0)
+  totalPaise        Int
+  paidPaise         Int       @default(0)
+  gstApplied        Boolean   @default(true)
+  /// ISSUED, PAID or VOID
+  status            String    @default("ISSUED")
+  customerName      String
+  customerGstin     String?
+  customerStateCode String?
+  supplierName      String?
+  supplierGstin     String?
+  supplierAddress   String?
+  issuedAt          DateTime  @default(now())
+  dueAt             DateTime
+  paidAt            DateTime?
+  voidedAt          DateTime?
+  voidReason        String?
+  createdBy         String?
+  createdAt         DateTime  @default(now())
+
+  payments SaasPayment[]
+
+  @@index([restaurantId])
+  @@index([status, dueAt])
+  @@map("saas_invoices")
+}
+
+model SaasPayment {
+  id          String      @id @default(cuid())
+  invoiceId   String
+  invoice     SaasInvoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  amountPaise Int
+  /// UPI, BANK, CASH or OTHER
+  method      String
+  reference   String?
+  receivedAt  DateTime
+  recordedBy  String?
+  createdAt   DateTime    @default(now())
+
+  @@index([invoiceId])
+  @@index([receivedAt])
+  @@map("saas_payments")
 }
 
 model FeatureFlag {

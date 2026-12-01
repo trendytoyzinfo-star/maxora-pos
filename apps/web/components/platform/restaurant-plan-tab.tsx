@@ -26,6 +26,47 @@ const STATE_TEXT: Record<Subscription["trialState"], string> = {
   RESTRICTED: "Restricted: new staff and tables are blocked",
 };
 
+interface BillingInvoice {
+  id: string;
+  number: string;
+  totalPaise: number;
+  paidPaise: number;
+  status: "ISSUED" | "PAID" | "VOID";
+  dueAt: string;
+}
+
+/** Subscription billing status and invoices. Hidden for roles without billing access. */
+function RestaurantBilling({ restaurantId }: { restaurantId: string }) {
+  const [data, setData] = useState<{ billingStatus: string; invoices: BillingInvoice[] } | null>(null);
+  const [denied, setDenied] = useState(false);
+
+  useEffect(() => {
+    platformRequest<{ billingStatus: string; invoices: BillingInvoice[] }>(`billing/restaurants/${restaurantId}`)
+      .then(setData)
+      .catch(() => setDenied(true));
+  }, [restaurantId]);
+
+  if (denied) return null;
+  const money = (p: number) => `₹${(p / 100).toLocaleString("en-IN", { minimumFractionDigits: 2 })}`;
+  return (
+    <div style={planCard}>
+      <h3 style={{ margin: "0 0 4px", fontSize: 16, color: "var(--plt-text)" }}>Billing</h3>
+      <p style={{ margin: "0 0 12px", fontSize: 13, color: "var(--plt-muted)" }}>
+        Payment status: {data ? data.billingStatus : "Loading…"}. Manage invoices in SaaS collections.
+      </p>
+      {data && data.invoices.length === 0 && (
+        <p style={{ fontSize: 13, color: "var(--plt-muted)", margin: 0 }}>No invoices yet.</p>
+      )}
+      {data?.invoices.map((i) => (
+        <div key={i.id} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--plt-text)", padding: "6px 0", borderTop: "1px solid var(--plt-border)" }}>
+          <span>{i.number}</span>
+          <span>{money(i.totalPaise)} · {i.status === "ISSUED" && i.paidPaise > 0 ? "PARTIAL" : i.status}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function RestaurantPlanTab({
   restaurantId,
   canWrite,
@@ -158,6 +199,7 @@ export function RestaurantPlanTab({
           )}
         </div>
       )}
+      <RestaurantBilling restaurantId={restaurantId} />
     </>
   );
 }

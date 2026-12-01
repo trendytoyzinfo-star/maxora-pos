@@ -194,12 +194,19 @@ export class PlatformPlansService {
        FROM restaurants`,
       new Date(),
     );
+    // MRR: monthly price (GST-exclusive, INR) of active restaurants with a priced plan.
+    const mrr = await this.prisma.$queryRawUnsafe<Array<{ total: number; late: number }>>(
+      `SELECT
+        COALESCE(SUM(p."monthlyPriceInr") FILTER (WHERE r.status = 'ACTIVE'), 0)::int AS total,
+        COUNT(*) FILTER (WHERE r."billingStatus" IN ('OVERDUE','GRACE') AND r.status <> 'DELETED')::int AS late
+       FROM restaurants r LEFT JOIN saas_plans p ON p.id = r."planId"`,
+    );
     return {
       liveRestaurants: rows[0]?.live ?? 0,
       trials: rows[0]?.trials ?? 0,
-      graceRestricted: rows[0]?.expired ?? 0,
+      graceRestricted: (rows[0]?.expired ?? 0) + (mrr[0]?.late ?? 0),
+      mrr: mrr[0]?.total ?? 0,
       // Not built yet
-      mrr: 0,
       ordersToday: 0,
       openTickets: 0,
     };
