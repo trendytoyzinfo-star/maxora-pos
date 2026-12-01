@@ -12,6 +12,7 @@ import {
   ChevronDown,
   LogOut,
   Lock,
+  KeyRound,
 } from "lucide-react";
 import { usePlatformShell } from "@/components/platform/platform-shell";
 import {
@@ -377,6 +378,24 @@ export function PlatformHeader() {
                 >
                   <Lock size={14} />
                   Security
+                </Link>
+
+                <Link
+                  href="/platform/change-password"
+                  onClick={() => setUserMenuOpen(false)}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    padding: "10px 16px",
+                    color: "var(--plt-muted)",
+                    textDecoration: "none",
+                    fontSize: 13,
+                    borderBottom: "1px solid var(--plt-border)",
+                  }}
+                >
+                  <KeyRound size={14} />
+                  Change password
                 </Link>
 
                 <button

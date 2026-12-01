@@ -51,12 +51,17 @@ export default function PlatformChangePasswordPage() {
     }
   };
 
-  const field = "h-10 w-full rounded-md border border-border bg-background px-3 text-sm";
+  const field = "h-10 w-full rounded-md px-3 text-sm outline-none focus:ring-2";
+  const fieldStyle = {
+    background: "var(--plt-surface)",
+    color: "var(--plt-text)",
+    border: "1px solid var(--plt-border)",
+  } as const;
 
   return (
-    <div className="mx-auto w-full max-w-md p-6">
+    <div className="mx-auto w-full max-w-md p-6" style={{ color: "var(--plt-text)" }}>
       <h1 className="text-xl font-semibold">Change password</h1>
-      <p className="mt-1 text-sm text-muted-foreground">
+      <p className="mt-1 text-sm" style={{ color: "var(--plt-muted)" }}>
         Use at least 12 characters with 3 of: lowercase, capital letters, numbers, symbols. You will be signed
         out everywhere and sign in again with the new password.
       </p>
@@ -67,6 +72,7 @@ export default function PlatformChangePasswordPage() {
             type="password"
             autoComplete="current-password"
             className={field}
+            style={fieldStyle}
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
             autoFocus
@@ -78,6 +84,7 @@ export default function PlatformChangePasswordPage() {
             type="password"
             autoComplete="new-password"
             className={field}
+            style={fieldStyle}
             value={next}
             onChange={(e) => setNext(e.target.value)}
           />
@@ -88,19 +95,21 @@ export default function PlatformChangePasswordPage() {
             type="password"
             autoComplete="new-password"
             className={field}
+            style={fieldStyle}
             value={again}
             onChange={(e) => setAgain(e.target.value)}
           />
         </label>
         {error && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-sm" style={{ color: "#ef4444" }}>
             {error}
           </p>
         )}
         <button
           type="submit"
           disabled={pending}
-          className="h-10 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-60"
+          className="h-10 rounded-md px-4 text-sm font-medium disabled:opacity-60"
+          style={{ background: "var(--plt-gold)", color: "#0B1220" }}
         >
           {pending ? "Saving…" : "Change password"}
         </button>

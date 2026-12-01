@@ -33,6 +33,13 @@ export default function DashboardGroupLayout({ children }: { children: React.Rea
   const permissions = data?.user.permissions;
   const allowed = !permissions || canOpen(pathname ?? "", permissions, NAV_ITEMS);
   const fallback = permissions ? firstAllowedHref(permissions, NAV_ITEMS) : undefined;
+  // A temporary password (set by the Super Admin) must be replaced before anything else works.
+  const mustChangePassword =
+    (data?.user as unknown as { mustChangePassword?: boolean } | undefined)?.mustChangePassword === true;
+
+  useEffect(() => {
+    if (mustChangePassword) router.replace("/change-password");
+  }, [mustChangePassword, router]);
 
   useEffect(() => {
     if (!isLoading && isError) {
@@ -50,7 +57,7 @@ export default function DashboardGroupLayout({ children }: { children: React.Rea
     return <div className="flex min-h-screen items-center justify-center bg-background" />;
   }
 
-  if (isError || !data) {
+  if (isError || !data || mustChangePassword) {
     return null;
   }
 

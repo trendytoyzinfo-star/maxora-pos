@@ -127,7 +127,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       roleId: user.roleId,
       roleName: user.role.name,
       permissions: effectivePermissions(user),
-      ...(user.mustChangePassword ? { mustChangePassword: true } : {}),
+      ...(user.mustChangePassword && !payload.sup ? { mustChangePassword: true } : {}),
     };
     if (payload.sup) {
       session.support = await resolveSupportClaim(
