@@ -8,6 +8,7 @@ import { MarketingModule } from '../marketing/marketing.module';
 import { ReferralsModule } from '../referrals/referrals.module';
 import { VerifactuModule } from '../verifactu/verifactu.module';
 import { KotPrintService } from './kot-print.service';
+import { OrderReopenService } from './order-reopen.service';
 import { OrdersController } from './orders.controller';
 import { OrdersService } from './orders.service';
 import { ScheduledOrdersService } from './scheduled-orders.service';
@@ -25,6 +26,7 @@ import { ScheduledOrdersService } from './scheduled-orders.service';
   controllers: [OrdersController],
   providers: [
     OrdersService,
+    OrderReopenService,
     KotPrintService,
     ScheduledOrdersService,
     BranchAccessService,

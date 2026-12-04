@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { pointsKey } from '../orders/reopen-rules';
 
 // Unambiguous characters only (no 0/O, 1/I): codes get read out and typed.
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -292,6 +293,9 @@ export class ReferralsService {
     },
   ) {
     const rows: Prisma.PointsLedgerCreateManyInput[] = [];
+    // A bill that was reopened and paid again earns and redeems again: its ledger keys carry the reopen count, so the
+    // second round is recorded instead of being skipped as a duplicate of the first.
+    const cycle = await tx.orderReopen.count({ where: { orderId: a.orderId } });
     if (a.earned > 0) {
       rows.push({
         branchId: a.branchId,
@@ -299,7 +303,7 @@ export class ReferralsService {
         delta: a.earned,
         reason: 'EARN',
         orderId: a.orderId,
-        idempotencyKey: `earn:${a.orderId}`,
+        idempotencyKey: pointsKey('earn', a.orderId, cycle),
       });
     }
     if (a.redeemed > 0) {
@@ -309,7 +313,7 @@ export class ReferralsService {
         delta: -a.redeemed,
         reason: 'REDEEM',
         orderId: a.orderId,
-        idempotencyKey: `redeem:${a.orderId}`,
+        idempotencyKey: pointsKey('redeem', a.orderId, cycle),
       });
     }
     if (rows.length)

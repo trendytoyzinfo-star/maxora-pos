@@ -35,6 +35,8 @@ export const restaurantSettingsSchema = z.object({
   onlinePriceAdjustValue: z.coerce.number().min(-100000).max(100000).optional(),
   maxManualDiscountPercent: z.coerce.number().min(0).max(100).optional(),
   requireDiscountReason: z.boolean().optional(),
+  // Trading day start, minutes after local midnight (0-1439). 180 = 03:00. A paid bill can be reopened until it passes.
+  salesDayStartMinutes: z.coerce.number().int().min(0).max(1439).optional(),
 });
 export type RestaurantSettingsDto = z.infer<typeof restaurantSettingsSchema>;
 

@@ -11,6 +11,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlatformAuditService } from './platform-audit.service';
+import { IST_DAY_START_SQL } from './orders-rules';
 import {
   GRACE_DAYS,
   addDays,
@@ -201,13 +202,21 @@ export class PlatformPlansService {
         COUNT(*) FILTER (WHERE r."billingStatus" IN ('OVERDUE','GRACE') AND r.status <> 'DELETED')::int AS late
        FROM restaurants r LEFT JOIN saas_plans p ON p.id = r."planId"`,
     );
+    // Orders placed since midnight IST today (not cancelled), across all restaurants that are not deleted.
+    const orders = await this.prisma.$queryRawUnsafe<Array<{ n: number }>>(
+      `SELECT COUNT(*) FILTER (WHERE o.status <> 'CANCELLED')::int AS n
+       FROM orders o
+       JOIN branches b ON b.id = o."branchId"
+       JOIN restaurants r ON r.id = b."restaurantId"
+       WHERE r.status::text <> 'DELETED' AND o."createdAt" >= ${IST_DAY_START_SQL}`,
+    );
     return {
       liveRestaurants: rows[0]?.live ?? 0,
       trials: rows[0]?.trials ?? 0,
       graceRestricted: (rows[0]?.expired ?? 0) + (mrr[0]?.late ?? 0),
       mrr: mrr[0]?.total ?? 0,
+      ordersToday: orders[0]?.n ?? 0,
       // Not built yet
-      ordersToday: 0,
       openTickets: 0,
     };
   }

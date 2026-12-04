@@ -6,6 +6,8 @@ import type {
   CreateOrderDto,
   KotStatusDto,
   RefundDto,
+  ReopenInfoDto,
+  ReopenOrderDto,
   UpdateOrderDto,
 } from "@maxora/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -356,6 +358,25 @@ export function useRemoveOrderItem(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, itemId, reason }: { orderId: string; itemId: string; reason: string }) =>
       api.post<OrderDetail>(`/orders/${orderId}/items/${itemId}/remove?branchId=${branchId}`, { reason }),
+    onSuccess: () => invalidateBillViews(queryClient, branchId),
+  });
+}
+
+/** Whether a paid bill can be reopened by this person, and who can approve it. */
+export function useReopenInfo(branchId: string | null, orderId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["orders", "reopen-info", branchId, orderId],
+    queryFn: () => api.get<ReopenInfoDto>(`/orders/${orderId}/reopen-info?branchId=${branchId}`),
+    enabled: enabled && !!branchId && !!orderId,
+    staleTime: 0,
+  });
+}
+
+export function useReopenOrder(branchId: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ orderId, dto }: { orderId: string; dto: ReopenOrderDto }) =>
+      api.post<{ id: string; orderNumber: string; status: string }>(`/orders/${orderId}/reopen?branchId=${branchId}`, dto),
     onSuccess: () => invalidateBillViews(queryClient, branchId),
   });
 }

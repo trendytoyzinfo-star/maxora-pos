@@ -277,10 +277,19 @@ export class InventoryService {
     lines: { menuItemId: string; quantity: number }[],
   ): Promise<{ skipped: StockPlan['skipped'] }> {
     if (lines.length === 0) return { skipped: [] };
-    const already = await tx.stockMovement.count({
-      where: { orderId, type: 'CONSUMPTION' },
+    // Already deducted, unless a reopened bill put all of it back (REVERSAL rows): then it is deducted again.
+    const earlier = await tx.stockMovement.findMany({
+      where: { orderId, type: { in: ['CONSUMPTION', 'REVERSAL'] } },
+      select: { type: true, quantity: true },
     });
-    if (already > 0) return { skipped: [] };
+    // Consumption is stored negative and reversal positive, so minus the sum is what is still out of stock.
+    const netConsumed = earlier.reduce((sum, m) => sum - Number(m.quantity), 0);
+    if (
+      earlier.some((m) => m.type === 'CONSUMPTION') &&
+      Math.round(netConsumed * 1000) / 1000 > 0
+    ) {
+      return { skipped: [] };
+    }
 
     const plan = await this.planFor(tx, lines);
     for (const [ingredientId, quantity] of plan.needs) {
@@ -324,6 +333,38 @@ export class InventoryService {
       );
     }
     return { restored };
+  }
+
+  // Reopening a paid bill: everything the sale took out of stock goes back, as compensating REVERSAL movements (the
+  // original CONSUMPTION rows stay untouched). Returns what was put back, per stock item, for the reopen record.
+  async reverseAllForOrder(
+    tx: Tx,
+    branchId: string,
+    userId: string,
+    orderId: string,
+  ): Promise<{ ingredientId: string; quantity: number }[]> {
+    const moves = await tx.stockMovement.findMany({
+      where: { orderId, type: { in: ['CONSUMPTION', 'REVERSAL'] } },
+      select: { ingredientId: true, type: true, quantity: true },
+    });
+    // Signed quantities: consumption is negative, reversal positive, so the sum is minus what is still out.
+    const out = new Map<string, number>();
+    for (const m of moves) {
+      out.set(m.ingredientId, (out.get(m.ingredientId) ?? 0) - Number(m.quantity));
+    }
+    const restored: { ingredientId: string; quantity: number }[] = [];
+    for (const [ingredientId, stillOut] of out) {
+      if (stillOut <= 0) continue;
+      const back = await this.stockService.restoreStock(
+        tx,
+        branchId,
+        ingredientId,
+        stillOut,
+        { userId, orderId, note: 'Bill reopened' },
+      );
+      if (back > 0) restored.push({ ingredientId, quantity: back });
+    }
+    return restored;
   }
 
   private async planFor(

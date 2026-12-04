@@ -12,6 +12,7 @@ import { CancelOrderDialog, useCanCancelOrders } from "@/components/orders/cance
 import { DeliveryWhere } from "@/components/orders/delivery-where";
 import { EditBillDialog } from "@/components/orders/edit-bill-dialog";
 import { ReasonDialog } from "@/components/orders/reason-dialog";
+import { ReopenBillDialog } from "@/components/orders/reopen-bill-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useAcceptOrder, useOrder, useRejectOrder } from "@/hooks/use-orders";
 import { formatCurrency } from "@/lib/format";
@@ -46,6 +47,7 @@ export function OrderDetailDialog({
   const [cancelOpen, setCancelOpen] = useState(false);
   const [declineOpen, setDeclineOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
+  const [reopenOpen, setReopenOpen] = useState(false);
   const customerName = order?.guestName ?? order?.customer?.name ?? "Walk-in guest";
   const pending = order?.status === "OPEN" && order?.acceptance === "PENDING";
   const canCancel = order?.status === "OPEN" && !pending;
@@ -196,9 +198,17 @@ export function OrderDetailDialog({
               </p>
             )}
             {order.status === "PAID" && (
-              <p className="rounded-lg bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
-                This bill is paid. To correct it, issue a refund from the Dashboard — paid bills are never edited in place.
-              </p>
+              <div className="flex flex-col gap-2">
+                <p className="rounded-lg bg-secondary/40 px-3 py-2 text-xs text-muted-foreground">
+                  This bill is paid. To correct it later, issue a refund from the Dashboard. On the same trading day you
+                  can also reopen it, which needs a manager&apos;s approval.
+                </p>
+                {canEditRole && (
+                  <Button variant="outline" onClick={() => setReopenOpen(true)}>
+                    Reopen bill
+                  </Button>
+                )}
+              </div>
             )}
             {canCancel && (
               <div className="flex gap-2">
@@ -228,6 +238,13 @@ export function OrderDetailDialog({
                   onOpenChange={setCancelOpen}
                   />
                 <EditBillDialog branchId={branchId} orderId={order.id} open={editOpen} onOpenChange={setEditOpen} />
+                <ReopenBillDialog
+                  branchId={branchId}
+                  orderId={order.id}
+                  orderNumber={order.orderNumber}
+                  open={reopenOpen}
+                  onOpenChange={setReopenOpen}
+                />
                 <ReasonDialog
                   open={declineOpen}
                   onOpenChange={setDeclineOpen}

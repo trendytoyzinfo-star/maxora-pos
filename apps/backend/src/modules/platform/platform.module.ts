@@ -20,6 +20,8 @@ import { PlatformFlagsController } from './platform-flags.controller';
 import { FeaturesController } from './features.controller';
 import { PlatformBillingService } from './platform-billing.service';
 import { PlatformBillingController } from './platform-billing.controller';
+import { PlatformOrdersService } from './platform-orders.service';
+import { PlatformOrdersController } from './platform-orders.controller';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PlatformSupportAccessService } from './platform-support-access.service';
 import {
@@ -50,6 +52,7 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformSupportAccessController,
     SupportExitController,
     PlatformBillingController,
+    PlatformOrdersController,
   ],
   providers: [
     PlatformRawDb,
@@ -65,6 +68,7 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformFlagsService,
     PlatformSupportAccessService,
     PlatformBillingService,
+    PlatformOrdersService,
     { provide: APP_INTERCEPTOR, useClass: SupportReadOnlyInterceptor },
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],

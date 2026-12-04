@@ -22,6 +22,7 @@ import {
   deleteOrdersSchema,
   mergeOrdersSchema,
   refundSchema,
+  reopenOrderSchema,
   rejectOrderSchema,
   removeOrderItemSchema,
   updateOrderItemSchema,
@@ -29,6 +30,7 @@ import {
   type BillPreviewDto,
   type CheckoutDto,
   type RemoveOrderItemDto,
+  type ReopenOrderDto,
   type UpdateOrderDto,
   type UpdateOrderItemDto,
   type SessionUser,
@@ -59,6 +61,7 @@ import {
   sendToBranchPrinter,
   type BranchPrinterTarget,
 } from './printer-transport';
+import { OrderReopenService } from './order-reopen.service';
 import { OrdersService } from './orders.service';
 import { buildKotHtml } from './kot.html';
 import { buildReceiptHtml } from './receipt.html';
@@ -200,6 +203,7 @@ export class OrdersController {
     private readonly branchAccess: BranchAccessService,
     private readonly kotPrint: KotPrintService,
     private readonly verifactu: VerifactuService,
+    private readonly reopenService: OrderReopenService,
   ) {}
 
   @Auth('orders.create')
@@ -764,6 +768,37 @@ export class OrdersController {
       // the ticket says so on paper and the UI offers the browser fallback.
       unsupportedChars: job.unsupportedChars,
     };
+  }
+
+  // Reopening a paid bill (same trading day). Anyone who may edit orders can ask; a person without orders.reopen
+  // needs a manager's or owner's own PIN. See OrderReopenService for what is put back and what is recorded.
+  @Auth('orders.edit')
+  @Get(':id/reopen-info')
+  async reopenInfo(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.reopenService.info(branchId, id, user);
+  }
+
+  @Auth('orders.edit')
+  @Post(':id/reopen')
+  @UsePipes(new ZodValidationPipe(reopenOrderSchema))
+  async reopen(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.reopenService.reopen(
+      branchId,
+      id,
+      user,
+      body as ReopenOrderDto,
+    );
   }
 
   @Auth('refunds.process')

@@ -192,6 +192,26 @@ export const checkoutSchema = z.object({
 });
 export type CheckoutDto = z.infer<typeof checkoutSchema>;
 
+// Reopening a paid bill. A person who holds orders.reopen sends just a reason; anyone else names an approver (a manager
+// or owner who has a PIN) and that approver's own PIN, typed at the counter.
+export const reopenOrderSchema = z.object({
+  reason: z.string().trim().min(5, "Write a short reason (at least 5 characters)").max(300),
+  approverId: z.string().min(1).optional(),
+  pin: z.string().regex(/^\d{4,8}$/, "PIN is 4 to 8 digits").optional(),
+});
+export type ReopenOrderDto = z.infer<typeof reopenOrderSchema>;
+
+export interface ReopenInfoDto {
+  /** True when this bill can be reopened by this person right now. */
+  allowed: boolean;
+  /** Why not, in words for the screen. Null when allowed. */
+  blockedReason: string | null;
+  /** The signed-in person may reopen on their own authority (no PIN). */
+  canReopenDirectly: boolean;
+  /** Managers and owners who can approve with a PIN. Empty when the signed-in person reopens directly. */
+  approvers: { id: string; name: string; roleName: string }[];
+}
+
 export const refundSchema = z.object({
   amount: z.coerce.number().positive(),
   reason: z.string().optional(),

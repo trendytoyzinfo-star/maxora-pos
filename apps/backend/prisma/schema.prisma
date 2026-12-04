@@ -109,6 +109,10 @@ model Restaurant {
   maxManualDiscountPercent Decimal @default(100) @db.Decimal(5, 2)
   requireDiscountReason    Boolean @default(false)
 
+  // When one trading day ends and the next begins, in minutes after local midnight (180 = 03:00, restaurant
+  // timezone). A paid bill can be reopened only until this moment passes.
+  salesDayStartMinutes Int @default(180)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2032,6 +2036,29 @@ model OrderItemStockReturn {
   @@index([orderItemId])
   @@index([refundId])
   @@map("order_item_stock_returns")
+}
+
+// A paid bill that was taken back to OPEN. Plain columns, no foreign keys: this is a ledger, so it must outlive the order.
+// The payments that were on the bill are kept here as a snapshot (they are removed from the live payments table so
+// every report counts only the current payment, not the old one twice).
+model OrderReopen {
+  id            String   @id @default(cuid())
+  branchId      String
+  orderId       String
+  orderNumber   String
+  reason        String
+  // Who asked, and who approved. The same person when a manager reopened the bill themselves.
+  requestedById String
+  approvedById  String
+  // DIRECT (the signed-in person has the permission) or PIN (a manager typed their own PIN at the counter).
+  method        String
+  // The bill as it stood just before reopening: totals, payments, points, gift cards, stock that was put back.
+  snapshot      Json
+  createdAt     DateTime @default(now())
+
+  @@index([orderId])
+  @@index([branchId, createdAt])
+  @@map("order_reopens")
 }
 
 // ---------------------------------------------------------------------------

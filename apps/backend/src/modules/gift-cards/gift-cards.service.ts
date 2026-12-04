@@ -100,4 +100,32 @@ export class GiftCardsService {
 
     return { giftCardId: card.id, amountApplied };
   }
+
+  /**
+   * Gives back what a reopened bill had taken from a card. The card's balance goes up, and a negative redemption row
+   * is written so the card's redemption history nets to zero (the original row is never edited or deleted).
+   */
+  async creditBack(
+    tx: Prisma.TransactionClient,
+    orderId: string,
+  ): Promise<{ giftCardId: string; amount: number }[]> {
+    const rows = await tx.giftCardRedemption.findMany({ where: { orderId } });
+    const net = new Map<string, number>();
+    for (const r of rows) {
+      net.set(r.giftCardId, round2((net.get(r.giftCardId) ?? 0) + Number(r.amount)));
+    }
+    const credited: { giftCardId: string; amount: number }[] = [];
+    for (const [giftCardId, amount] of net) {
+      if (amount <= 0) continue;
+      await tx.giftCard.update({
+        where: { id: giftCardId },
+        data: { balance: { increment: amount } },
+      });
+      await tx.giftCardRedemption.create({
+        data: { giftCardId, orderId, amount: -amount },
+      });
+      credited.push({ giftCardId, amount });
+    }
+    return credited;
+  }
 }
