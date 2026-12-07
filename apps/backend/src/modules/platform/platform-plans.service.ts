@@ -186,12 +186,13 @@ export class PlatformPlansService {
 
   async kpi() {
     const rows = await this.prisma.$queryRawUnsafe<
-      Array<{ live: number; trials: number; expired: number }>
+      Array<{ live: number; trials: number; expired: number; openTickets?: number }>
     >(
       `SELECT
         COUNT(*) FILTER (WHERE status = 'ACTIVE')::int AS live,
         COUNT(*) FILTER (WHERE status = 'TRIAL' AND ("trialEndsAt" IS NULL OR "trialEndsAt" >= $1::timestamp))::int AS trials,
-        COUNT(*) FILTER (WHERE status = 'TRIAL' AND "trialEndsAt" < $1::timestamp)::int AS expired
+        COUNT(*) FILTER (WHERE status = 'TRIAL' AND "trialEndsAt" < $1::timestamp)::int AS expired,
+        (SELECT COUNT(*)::int FROM platform_tickets WHERE status <> 'RESOLVED') AS "openTickets"
        FROM restaurants`,
       new Date(),
     );
@@ -216,8 +217,8 @@ export class PlatformPlansService {
       graceRestricted: (rows[0]?.expired ?? 0) + (mrr[0]?.late ?? 0),
       mrr: mrr[0]?.total ?? 0,
       ordersToday: orders[0]?.n ?? 0,
-      // Not built yet
-      openTickets: 0,
+      // Tickets that are not resolved yet (Open or Pending)
+      openTickets: rows[0]?.openTickets ?? 0,
     };
   }
 
