@@ -22,6 +22,16 @@ import { PlatformBillingService } from './platform-billing.service';
 import { PlatformBillingController } from './platform-billing.controller';
 import { PlatformOrdersService } from './platform-orders.service';
 import { PlatformOrdersController } from './platform-orders.controller';
+import { PlatformTeamService } from './platform-team.service';
+import { PlatformTeamController } from './platform-team.controller';
+import { PlatformGrowthService } from './platform-growth.service';
+import { PlatformGrowthController } from './platform-growth.controller';
+import { PlatformTicketsService } from './platform-tickets.service';
+import { PlatformTicketsController } from './platform-tickets.controller';
+import { PlatformSettingsService } from './platform-settings.service';
+import { PlatformSettingsController } from './platform-settings.controller';
+import { RestaurantSupportService } from './restaurant-support.service';
+import { RestaurantSupportController } from './restaurant-support.controller';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PlatformSupportAccessService } from './platform-support-access.service';
 import {
@@ -53,6 +63,11 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     SupportExitController,
     PlatformBillingController,
     PlatformOrdersController,
+    PlatformTeamController,
+    PlatformGrowthController,
+    PlatformTicketsController,
+    PlatformSettingsController,
+    RestaurantSupportController,
   ],
   providers: [
     PlatformRawDb,
@@ -69,6 +84,11 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformSupportAccessService,
     PlatformBillingService,
     PlatformOrdersService,
+    PlatformTeamService,
+    PlatformGrowthService,
+    PlatformTicketsService,
+    PlatformSettingsService,
+    RestaurantSupportService,
     { provide: APP_INTERCEPTOR, useClass: SupportReadOnlyInterceptor },
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],

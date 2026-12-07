@@ -26,6 +26,7 @@ export interface RawPlatformUser {
   lockedUntil: Date | null;
   lastLoginAt: Date | null;
   createdAt: Date;
+  mustChangePassword?: boolean;
 }
 
 export interface RawPlatformSession {
@@ -114,6 +115,7 @@ export class PlatformRawDb {
     if (data.twoFactorEnabled !== undefined) { sets.push(`"twoFactorEnabled" = $${idx++}`); vals.push(data.twoFactorEnabled); }
     if (data.twoFactorLastStep !== undefined) { sets.push(`"twoFactorLastStep" = $${idx++}`); vals.push(data.twoFactorLastStep); }
     if (data.recoveryCodes !== undefined) { sets.push(`"recoveryCodes" = $${idx++}`); vals.push(data.recoveryCodes); }
+    if (data.mustChangePassword !== undefined) { sets.push(`"mustChangePassword" = $${idx++}`); vals.push(data.mustChangePassword); }
 
     if (sets.length === 0) return;
     vals.push(id);

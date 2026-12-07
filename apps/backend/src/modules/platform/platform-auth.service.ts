@@ -166,12 +166,15 @@ export class PlatformAuthService {
   async verifyCredentials(
     email: string,
     password: string,
-  ): Promise<{ user: RawPlatformUser | null; valid: boolean }> {
+  ): Promise<{ user: RawPlatformUser | null; valid: boolean; suspended: boolean }> {
     const user = await this.rawDb.findUserByEmail(email);
     const usable = !!user && this.isUsable(user);
-    const hash = usable && user ? user.passwordHash : await this.getDummyHash();
+    const suspended = !!user && user.status === 'SUSPENDED';
+    // A suspended account is checked against its real password (still one Argon2 verify, same timing), so
+    // "suspended" is only ever shown to someone who knows the right password.
+    const hash = (usable || suspended) && user ? user.passwordHash : await this.getDummyHash();
     const matches = await this.verifyPassword(hash, password).catch(() => false);
-    return { user, valid: usable && matches };
+    return { user, valid: usable && matches, suspended: suspended && matches };
   }
 
   async recordFailure(user: RawPlatformUser, ip?: string, userAgent?: string): Promise<void> {
@@ -258,8 +261,9 @@ export class PlatformAuthService {
     | { type: 'success'; accessToken: string; refreshToken: string }
   > {
     const genericError = 'Invalid credentials';
-    const { user, valid } = await this.verifyCredentials(dto.email, dto.password);
+    const { user, valid, suspended } = await this.verifyCredentials(dto.email, dto.password);
     if (!user) throw new UnauthorizedException(genericError);
+    if (suspended) throw new UnauthorizedException('This account is suspended. Please contact your Super Admin.');
     if (!valid) {
       await this.recordFailure(user, ip, userAgent);
       throw new UnauthorizedException(genericError);
@@ -416,7 +420,11 @@ export class PlatformAuthService {
     const problem = platformPasswordProblem(newPassword, user.email);
     if (problem) throw new BadRequestException(problem);
 
-    await this.rawDb.updateUser(userId, { passwordHash: await this.hashPassword(newPassword) });
+    // A new password of their own ends the "temporary password" state.
+    await this.rawDb.updateUser(userId, {
+      passwordHash: await this.hashPassword(newPassword),
+      mustChangePassword: false,
+    });
     await this.rawDb.revokeSessions({ userId });
     // Never log either password or the hash.
     await this.audit.record({
@@ -435,7 +443,7 @@ export class PlatformAuthService {
   async getMe(userId: string) {
     const user = await this.rawDb.findUserById(
       userId,
-      `id, name, email, role, "twoFactorEnabled", "lastLoginAt", "createdAt"`,
+      `id, name, email, role, "twoFactorEnabled", "lastLoginAt", "createdAt", "mustChangePassword"`,
     );
     return {
       ...user,

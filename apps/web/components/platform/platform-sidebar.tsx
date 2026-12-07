@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BrandLogo } from "@/components/ui/brand-logo";
 import { usePathname } from "next/navigation";
@@ -13,6 +13,7 @@ import {
   type PlatformRole,
 } from "@/components/platform/platform-nav-config";
 import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
+import { platformRequest } from "@/lib/platform-plans";
 
 // ── Icon resolver ─────────────────────────────────────────────────────────────
 
@@ -36,6 +37,19 @@ export function PlatformSidebar() {
 
   const role = (user?.role ?? "SUPER_ADMIN") as PlatformRole;
   const allowedRoutes = ROLE_ALLOWED_ROUTES[role] ?? new Set<string>();
+
+  // New tickets / feedback waiting for the team (refreshes every 30 seconds)
+  const canSeeSupport = allowedRoutes.has("/platform/support-tickets");
+  const [supportCounts, setSupportCounts] = useState<{ newTickets: number; newFeedback: number } | null>(null);
+  useEffect(() => {
+    if (!canSeeSupport) return;
+    let alive = true;
+    const load = () => platformRequest<{ newTickets: number; newFeedback: number }>("support-summary").then((d) => { if (alive) setSupportCounts(d); }).catch(() => undefined);
+    void load();
+    const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, 30000);
+    return () => { alive = false; clearInterval(t); };
+  }, [canSeeSupport]);
+  const badgeFor = (href: string) => (href === "/platform/support-tickets" ? supportCounts?.newTickets : href === "/platform/feedback" ? supportCounts?.newFeedback : 0) ?? 0;
 
   // Close mobile drawer on outside click
   useEffect(() => {
@@ -173,7 +187,13 @@ export function PlatformSidebar() {
                   >
                     <NavIcon name={item.icon} />
                     {!sidebarCollapsed && (
-                      <span style={{ whiteSpace: "nowrap" }}>{item.label}</span>
+                      <><span style={{ whiteSpace: "nowrap" }}>{item.label}</span>
+                      {badgeFor(item.href) > 0 && (
+                        <span style={{ marginLeft: "auto", background: "#dc2626", color: "#fff", borderRadius: 999, fontSize: 11, fontWeight: 600, padding: "1px 7px" }}>
+                          {badgeFor(item.href)}
+                        </span>
+                      )}
+                    </>
                     )}
                   </Link>
                 );

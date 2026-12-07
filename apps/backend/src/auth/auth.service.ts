@@ -110,6 +110,12 @@ export class AuthService {
       throw new UnauthorizedException('Password is incorrect');
     }
     if (user.role.name === 'OWNER') {
+      // Owners cannot delete themselves; the menu hides the option and the server refuses too.
+      throw new ForbiddenException(
+        'The owner account cannot be deleted from here. Contact support to close the restaurant.',
+      );
+    }
+    if (user.role.name === 'OWNER') {
       const otherOwners = await this.prisma.user.count({
         where: {
           restaurantId: user.restaurantId,
@@ -181,6 +187,13 @@ export class AuthService {
     } else {
       user = await this.findLoginCandidate(id, dto.password);
     }
+    // The password is right but the account was blocked: say so (only ever shown with the correct password).
+    if (!user && (await this.blockedAccountMatches(id, dto.password))) {
+      throw new ForbiddenException({
+        message: 'This account is blocked. Please contact support or your restaurant owner.',
+        code: 'ACCOUNT_BLOCKED',
+      });
+    }
     if (!user) {
       // Spend comparable time when the ID is unknown, so timing does not reveal it.
       await bcrypt.compare(
@@ -218,6 +231,29 @@ export class AuthService {
     await this.checkRestaurantActive(user.restaurantId);
 
     return this.issueSession(user, dto.deviceId);
+  }
+
+  /** True when this login ID and password belong to a blocked account (isActive = false). Asked only after no active account matched. */
+  private async blockedAccountMatches(id: string, password: string): Promise<boolean> {
+    const tail = id.replace(/\D/g, '').slice(-10);
+    const candidates = id.includes('@')
+      ? await this.prisma.user.findMany({
+          where: { email: id, isActive: false },
+          select: { passwordHash: true, phone: true },
+          take: 10,
+        })
+      : tail.length >= 6
+        ? await this.prisma.user.findMany({
+            where: { isActive: false, phone: { endsWith: tail.slice(-6) } },
+            select: { passwordHash: true, phone: true },
+            take: 10,
+          })
+        : [];
+    for (const u of candidates) {
+      if (!id.includes('@') && (u.phone ?? '').replace(/\D/g, '').slice(-10) !== tail) continue;
+      if (await bcrypt.compare(password, u.passwordHash)) return true;
+    }
+    return false;
   }
 
   /** Phone-number login: compare real digits, then the password, against every active match. */

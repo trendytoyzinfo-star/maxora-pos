@@ -63,7 +63,7 @@ export default function PlatformChangePasswordPage() {
       <h1 className="text-xl font-semibold">Change password</h1>
       <p className="mt-1 text-sm" style={{ color: "var(--plt-muted)" }}>
         Use at least 12 characters with 3 of: lowercase, capital letters, numbers, symbols. You will be signed
-        out everywhere and sign in again with the new password.
+        out everywhere and sign in again with the new password. If you were given a temporary password, type it as the current password.
       </p>
       <form onSubmit={onSubmit} className="mt-6 flex flex-col gap-4" noValidate>
         <label className="flex flex-col gap-1 text-sm">

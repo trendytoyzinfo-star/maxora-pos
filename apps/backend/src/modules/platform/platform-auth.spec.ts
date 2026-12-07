@@ -366,7 +366,10 @@ describe('PlatformAuthService.changePassword', () => {
   it('saves the new hash, ends every session and audits without any password', async () => {
     const { rawDb, authSvc } = setup();
     await authSvc.changePassword('u1', 'Old-Passw0rd!x', GOOD_NEW, '1.2.3.4');
-    expect(rawDb.updateUser).toHaveBeenCalledWith('u1', { passwordHash: '$argon2id$hashed' });
+    expect(rawDb.updateUser).toHaveBeenCalledWith('u1', {
+      passwordHash: '$argon2id$hashed',
+      mustChangePassword: false,
+    });
     expect(rawDb.revokeSessions).toHaveBeenCalledWith({ userId: 'u1' });
     const logged = JSON.stringify(rawDb.createAuditLog.mock.calls);
     expect(logged).toContain('PASSWORD_CHANGED');

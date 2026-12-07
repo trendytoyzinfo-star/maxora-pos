@@ -1,7 +1,7 @@
 "use client";
 
 import type { SessionUser } from "@maxora/types";
-import { LogOut, Moon, Server, Sun, Trash2 } from "lucide-react";
+import { LogOut, Moon, Server, Sun, Trash2, LifeBuoy } from "lucide-react";
 import { useState } from "react";
 import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
@@ -15,6 +15,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { DeleteAccountDialog } from "@/components/layout/delete-account-dialog";
+import { SupportNotifier } from "@/components/layout/support-notifier";
 import { useLogout } from "@/hooks/use-auth";
 import { changeServer, isNativeApp } from "@/lib/native";
 
@@ -33,9 +34,12 @@ export function UserMenu({ user }: { user?: SessionUser }) {
   const logout = useLogout();
   const router = useRouter();
   const [deleting, setDeleting] = useState(false);
+  // The owner cannot delete their own account (the restaurant would lose its owner).
+  const canDeleteOwnAccount = user?.roleName !== "OWNER";
 
   return (
     <div className="flex items-center gap-2">
+      <SupportNotifier />
       <button
         type="button"
         onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -61,6 +65,10 @@ export function UserMenu({ user }: { user?: SessionUser }) {
             <p className="text-xs font-normal text-muted-foreground">{user?.roleName}</p>
           </DropdownMenuLabel>
           <DropdownMenuSeparator />
+          <DropdownMenuItem onClick={() => router.push("/help-center")}>
+            <LifeBuoy className="h-4 w-4" />
+            Help and feedback
+          </DropdownMenuItem>
           <DropdownMenuItem
             onClick={() => logout.mutate(undefined, { onSuccess: () => router.push("/login") })}
           >
@@ -75,10 +83,12 @@ export function UserMenu({ user }: { user?: SessionUser }) {
               Change server
             </DropdownMenuItem>
           )}
-          <DropdownMenuItem onClick={() => setDeleting(true)} className="text-destructive">
-            <Trash2 className="h-4 w-4" />
-            Delete my account
-          </DropdownMenuItem>
+          {canDeleteOwnAccount && (
+            <DropdownMenuItem onClick={() => setDeleting(true)}>
+              <Trash2 className="h-4 w-4" />
+              Delete my account
+            </DropdownMenuItem>
+          )}
         </DropdownMenuContent>
       </DropdownMenu>
       <DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />

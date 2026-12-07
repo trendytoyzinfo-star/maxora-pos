@@ -21,13 +21,8 @@ import { PlatformRoles } from './platform-roles.decorator';
 import type { PlatformSessionUser, RestaurantStatus } from '@maxora/types';
 
 // All roles that may read restaurant data
-const READ_ROLES = [
-  'SUPER_ADMIN',
-  'PLATFORM_ADMIN',
-  'SUPPORT_AGENT',
-  'BILLING_MANAGER',
-  'ANALYST',
-] as const;
+// Same roles as the Restaurants menu item. Analyst and Billing Manager do not see it, so the server refuses too.
+const READ_ROLES = ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'SUPPORT_AGENT'] as const;
 
 // Roles that may write / mutate
 const WRITE_ROLES = ['SUPER_ADMIN', 'PLATFORM_ADMIN'] as const;

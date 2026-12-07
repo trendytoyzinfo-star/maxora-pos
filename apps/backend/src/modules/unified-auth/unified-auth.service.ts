@@ -64,10 +64,12 @@ export class UnifiedAuthService {
     // password mode) so timing never reveals whether the e-mail exists.
     let platformUser: Awaited<ReturnType<PlatformAuthService['verifyCredentials']>>['user'] = null;
     let platformValid = false;
+    let platformSuspended = false;
     if (dto.mode === 'password' && id.includes('@')) {
       const pv = await this.platform.verifyCredentials(id, dto.secret);
       platformUser = pv.user;
       platformValid = pv.valid;
+      platformSuspended = pv.suspended === true;
     } else {
       await this.platform.burnVerify(dto.secret);
     }
@@ -77,6 +79,11 @@ export class UnifiedAuthService {
 
     // A locked identifier gets the same generic failure, after the same work.
     if (locked) throw new UnauthorizedException(GENERIC_ERROR);
+
+    // Right password, but a Super Admin suspended this account: say so (only shown with the correct password).
+    if (platformSuspended && restaurant.kind !== 'ok') {
+      throw new UnauthorizedException('This account is suspended. Please contact your Super Admin.');
+    }
 
     const restaurantOk = restaurant.kind === 'ok';
     if (platformValid && platformUser) {

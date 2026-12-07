@@ -27,6 +27,8 @@ const READ_ROLES = [
   'ANALYST',
 ] as const;
 const WRITE_ROLES = ['SUPER_ADMIN', 'PLATFORM_ADMIN'] as const;
+// Plans and a restaurant's plan: not for Analyst (not in their menu).
+const PLAN_ROLES = ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'SUPPORT_AGENT', 'BILLING_MANAGER'] as const;
 
 function actor(req: Request): [string, string] {
   const forwarded = req.headers['x-forwarded-for'];
@@ -49,7 +51,7 @@ export class PlatformPlansController {
   }
 
   @Get('plans')
-  @PlatformRoles(...READ_ROLES)
+  @PlatformRoles(...PLAN_ROLES)
   list() {
     return this.svc.list();
   }
@@ -67,7 +69,7 @@ export class PlatformPlansController {
   }
 
   @Get('restaurants/:id/subscription')
-  @PlatformRoles(...READ_ROLES)
+  @PlatformRoles(...PLAN_ROLES)
   subscription(@Param('id') id: string) {
     return this.svc.subscription(id);
   }

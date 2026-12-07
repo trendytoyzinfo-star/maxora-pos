@@ -44,11 +44,13 @@ export class PlatformJwtStrategy extends PassportStrategy(Strategy, 'platform-jw
       id: string; userId: string; revokedAt: Date | null; expiresAt: Date; lastSeenAt: Date;
       userName: string; userEmail: string; userRole: string; userStatus: string;
       userTwoFactorEnabled: boolean; userLastLoginAt: Date | null; userCreatedAt: Date;
+      userMustChange: boolean | null;
     }>>(
       `SELECT s.id, s."userId", s."revokedAt", s."expiresAt", s."lastSeenAt",
               u.name AS "userName", u.email AS "userEmail", u.role AS "userRole",
               u.status AS "userStatus", u."twoFactorEnabled" AS "userTwoFactorEnabled",
-              u."lastLoginAt" AS "userLastLoginAt", u."createdAt" AS "userCreatedAt"
+              u."lastLoginAt" AS "userLastLoginAt", u."createdAt" AS "userCreatedAt",
+              u."mustChangePassword" AS "userMustChange"
        FROM platform_sessions s
        JOIN platform_users u ON u.id = s."userId"
        WHERE s.id = $1 LIMIT 1`,
@@ -86,6 +88,7 @@ export class PlatformJwtStrategy extends PassportStrategy(Strategy, 'platform-jw
       twoFactorEnabled: session.userTwoFactorEnabled,
       lastLoginAt: session.userLastLoginAt ? new Date(session.userLastLoginAt).toISOString() : null,
       createdAt: new Date(session.userCreatedAt).toISOString(),
+      mustChangePassword: session.userMustChange === true,
     };
   }
 }

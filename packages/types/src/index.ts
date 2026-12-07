@@ -26,3 +26,4 @@ export * from "./display";
 export * from "./table-lifecycle";
 export * from "./platform-auth";
 export * from "./platform-restaurants";
+export * from "./platform-team";

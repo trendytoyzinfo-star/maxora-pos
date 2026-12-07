@@ -3824,6 +3824,9 @@ model PlatformUser {
   lastLoginAt      DateTime?
   createdAt        DateTime      @default(now())
 
+  /// True while the account still has a temporary password; the person must choose their own at first sign-in
+  mustChangePassword Boolean @default(false)
+
   sessions  PlatformSession[]
   auditLogs PlatformAuditLog[]
   alerts    PlatformAlert[]

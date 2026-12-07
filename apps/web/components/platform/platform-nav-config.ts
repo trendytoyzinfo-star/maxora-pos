@@ -185,6 +185,12 @@ export const NAV_GROUPS: NavGroup[] = [
         roles: ["SUPER_ADMIN", "PLATFORM_ADMIN"],
       },
       {
+        label: "Team",
+        href: "/platform/team",
+        icon: "UserCog",
+        roles: ["SUPER_ADMIN", "PLATFORM_ADMIN"],
+      },
+      {
         label: "Audit log",
         href: "/platform/audit-log",
         icon: "ScrollText",

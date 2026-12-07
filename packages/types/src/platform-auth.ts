@@ -53,6 +53,7 @@ export const platformSessionUserSchema = z.object({
   role: z.enum(PLATFORM_ROLES),
   twoFactorEnabled: z.boolean(),
   require2fa: z.boolean().optional(),
+  mustChangePassword: z.boolean().optional(),
   lastLoginAt: z.string().nullable(),
   createdAt: z.string(),
 });
