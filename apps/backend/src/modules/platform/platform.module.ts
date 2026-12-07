@@ -32,6 +32,10 @@ import { PlatformSettingsService } from './platform-settings.service';
 import { PlatformSettingsController } from './platform-settings.controller';
 import { RestaurantSupportService } from './restaurant-support.service';
 import { RestaurantSupportController } from './restaurant-support.controller';
+import { PlatformAnnouncementsService } from './platform-announcements.service';
+import { PlatformAnnouncementsController } from './platform-announcements.controller';
+import { RestaurantAnnouncementsService } from './restaurant-announcements.service';
+import { RestaurantAnnouncementsController } from './restaurant-announcements.controller';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { PlatformSupportAccessService } from './platform-support-access.service';
 import {
@@ -68,6 +72,8 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformTicketsController,
     PlatformSettingsController,
     RestaurantSupportController,
+    PlatformAnnouncementsController,
+    RestaurantAnnouncementsController,
   ],
   providers: [
     PlatformRawDb,
@@ -89,6 +95,8 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformTicketsService,
     PlatformSettingsService,
     RestaurantSupportService,
+    PlatformAnnouncementsService,
+    RestaurantAnnouncementsService,
     { provide: APP_INTERCEPTOR, useClass: SupportReadOnlyInterceptor },
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],
