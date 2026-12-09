@@ -62,6 +62,10 @@ import { RestaurantMenuTemplatesController } from './restaurant-menu-templates.c
 import { PlatformModerationService } from './platform-moderation.service';
 import { PlatformModerationController } from './platform-moderation.controller';
 import { RestaurantModerationController } from './restaurant-moderation.controller';
+import { PlatformIntegrationsService } from './platform-integrations.service';
+import { PlatformIntegrationsController } from './platform-integrations.controller';
+import { PlatformRunbooksService } from './platform-runbooks.service';
+import { PlatformRunbooksController } from './platform-runbooks.controller';
 
 @Module({
   imports: [
@@ -104,6 +108,8 @@ import { RestaurantModerationController } from './restaurant-moderation.controll
     RestaurantMenuTemplatesController,
     PlatformModerationController,
     RestaurantModerationController,
+    PlatformIntegrationsController,
+    PlatformRunbooksController,
   ],
   providers: [
     PlatformRawDb,
@@ -135,6 +141,8 @@ import { RestaurantModerationController } from './restaurant-moderation.controll
     PlatformHelpArticlesService,
     PlatformMenuTemplatesService,
     PlatformModerationService,
+    PlatformIntegrationsService,
+    PlatformRunbooksService,
     { provide: APP_INTERCEPTOR, useClass: SupportReadOnlyInterceptor },
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],
