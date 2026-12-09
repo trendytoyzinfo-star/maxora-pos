@@ -51,6 +51,17 @@ import {
   SupportExitController,
 } from './platform-support-access.controller';
 import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
+import { PlatformDevicesService } from './platform-devices.service';
+import { PlatformDevicesController } from './platform-devices.controller';
+import { PlatformHelpArticlesService } from './platform-help-articles.service';
+import { PlatformHelpArticlesController } from './platform-help-articles.controller';
+import { RestaurantHelpArticlesController } from './restaurant-help-articles.controller';
+import { PlatformMenuTemplatesService } from './platform-menu-templates.service';
+import { PlatformMenuTemplatesController } from './platform-menu-templates.controller';
+import { RestaurantMenuTemplatesController } from './restaurant-menu-templates.controller';
+import { PlatformModerationService } from './platform-moderation.service';
+import { PlatformModerationController } from './platform-moderation.controller';
+import { RestaurantModerationController } from './restaurant-moderation.controller';
 
 @Module({
   imports: [
@@ -86,6 +97,13 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformOpsTasksController,
     PlatformControlCentreController,
     PlatformDashboardController,
+    PlatformDevicesController,
+    PlatformHelpArticlesController,
+    RestaurantHelpArticlesController,
+    PlatformMenuTemplatesController,
+    RestaurantMenuTemplatesController,
+    PlatformModerationController,
+    RestaurantModerationController,
   ],
   providers: [
     PlatformRawDb,
@@ -113,6 +131,10 @@ import { SupportReadOnlyInterceptor } from './support-readonly.interceptor';
     PlatformOpsTasksService,
     PlatformControlCentreService,
     PlatformDashboardService,
+    PlatformDevicesService,
+    PlatformHelpArticlesService,
+    PlatformMenuTemplatesService,
+    PlatformModerationService,
     { provide: APP_INTERCEPTOR, useClass: SupportReadOnlyInterceptor },
   ],
   exports: [PlatformAuthService, PlatformAuditService, PlatformRawDb, PlatformRestaurantsService],

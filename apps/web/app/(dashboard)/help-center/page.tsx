@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { ContentReviewNotices } from "@/components/layout/content-review-notices";
 
 interface Ticket {
   id: string;
@@ -154,8 +155,11 @@ export default function HelpCenterPage() {
       <div className="flex gap-2">
         <button className={tab === "tickets" ? primary : secondary} onClick={() => setTab("tickets")}>Support tickets</button>
         <button className={tab === "feedback" ? primary : secondary} onClick={() => setTab("feedback")}>Feedback</button>
+        <a href="/help-center/guides" className={secondary}>Guides</a>
+        <a href="/menu-templates" className={secondary}>Menu templates</a>
       </div>
 
+      <ContentReviewNotices />
       <div className="rounded-xl border bg-secondary/50 p-3 text-sm">
         We aim to resolve every ticket within {info?.replyWithinHours ?? 24} hours.
         {info && (info.phone || info.email) ? (
