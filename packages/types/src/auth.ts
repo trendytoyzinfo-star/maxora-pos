@@ -1,5 +1,13 @@
 import { z } from "zod";
 
+/** One password rule for every place a password is chosen (sign-up, add staff, reset, change password). */
+export const PASSWORD_MIN_LENGTH = 10;
+export const PASSWORD_MAX_LENGTH = 128;
+const newPasswordSchema = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH, `At least ${PASSWORD_MIN_LENGTH} characters`)
+  .max(PASSWORD_MAX_LENGTH, "Password is too long");
+
 export const loginSchema = z.object({
   // Login ID: an email address or a phone number (delivery riders sign in with their phone).
   email: z.string().trim().min(3).max(200),
@@ -16,7 +24,7 @@ export const registerSchema = z.object({
   branchName: z.string().min(1).default("Main Branch"),
   ownerName: z.string().min(1),
   email: z.string().email(),
-  password: z.string().min(8),
+  password: newPasswordSchema,
 });
 export type RegisterDto = z.infer<typeof registerSchema>;
 

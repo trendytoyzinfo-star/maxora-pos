@@ -42,6 +42,18 @@ export default function StaffPage() {
     );
   };
 
+  // An account the person erased themselves (older "Delete my account"): name, email and phone are gone, so it cannot come back.
+  const isErased = (m: StaffMember) => !m.isActive && m.name === "Deleted user" && !m.email && !m.phone;
+
+  const setActive = (member: StaffMember, active: boolean) =>
+    updateStaff.mutate(
+      { id: member.id, dto: { isActive: active } },
+      {
+        onSuccess: () => toast.success(`${member.name} ${active ? "switched on" : "switched off"}`),
+        onError: (err) => toast.error(err instanceof ApiError ? err.message : "Could not update"),
+      },
+    );
+
   const onDelete = (member: StaffMember) => {
     if (!confirm(`Delete ${member.name}? This cannot be undone.`)) return;
     deleteStaff.mutate(member.id, {
@@ -106,7 +118,22 @@ export default function StaffPage() {
             <TableBody>
               {visible.map((member) => (
                 <TableRow key={member.id}>
-                  <TableCell className="font-medium text-foreground">{member.name}</TableCell>
+                  <TableCell className="font-medium text-foreground">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {member.name}
+                      {isErased(member) ? (
+                        <Badge variant="outline" className="font-normal text-muted-foreground" title="This person removed their own account. Create a new staff account instead.">
+                          Removed
+                        </Badge>
+                      ) : (
+                        !member.isActive && (
+                          <Badge variant="outline" className="font-normal text-muted-foreground">
+                            Switched off
+                          </Badge>
+                        )
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">
                     {member.email || member.phone || "—"}
                   </TableCell>
@@ -123,22 +150,24 @@ export default function StaffPage() {
                     <Switch
                       aria-label={`${member.name} active`}
                       checked={member.isActive}
-                      onCheckedChange={(checked) =>
-                        updateStaff.mutate(
-                          { id: member.id, dto: { isActive: checked } },
-                          {
-                            onSuccess: () =>
-                              toast.success(`${member.name} ${checked ? "enabled" : "disabled"}`),
-                            onError: (err) =>
-                              toast.error(err instanceof ApiError ? err.message : "Could not update"),
-                          },
-                        )
-                      }
+                      disabled={isErased(member)}
+                      onCheckedChange={(checked) => setActive(member, checked)}
                     />
                   </TableCell>
                   <TableCell>
                     {member.id !== currentUser?.user.id && (
                       <div className="flex items-center justify-end gap-1">
+                        {!member.isActive && !isErased(member) && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-8 px-2 text-xs"
+                            disabled={updateStaff.isPending}
+                            onClick={() => setActive(member, true)}
+                          >
+                            Reactivate
+                          </Button>
+                        )}
                         {canEditAccess && <StaffAccessDialog member={member} />}
                         <Button
                           variant="ghost"

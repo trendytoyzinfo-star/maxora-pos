@@ -36,9 +36,9 @@ const T: Record<Locale, Record<string, string>> = {
     verify: "Verify",
     verifying: "Verifying…",
     demo: "Try the live demo (no password)",
-    newRestaurant: "New restaurant?",
-    create: "Create an account",
     required: "Please fill in all fields.",
+    locked: "Too many wrong attempts. Try again in {n} minutes.",
+    tooMany: "Too many requests. Please wait a minute and try again.",
   },
   hi: {
     subtitle: "जारी रखने के लिए साइन इन करें",
@@ -56,9 +56,9 @@ const T: Record<Locale, Record<string, string>> = {
     verify: "सत्यापित करें",
     verifying: "सत्यापित हो रहा है…",
     demo: "लाइव डेमो आज़माएँ (बिना पासवर्ड)",
-    newRestaurant: "नया रेस्तरां?",
-    create: "खाता बनाएँ",
     required: "कृपया सभी फ़ील्ड भरें।",
+    locked: "बहुत ज़्यादा गलत कोशिशें। {n} मिनट बाद फिर कोशिश करें।",
+    tooMany: "बहुत ज़्यादा अनुरोध। एक मिनट रुककर फिर कोशिश करें।",
   },
 };
 
@@ -86,7 +86,14 @@ export default function LoginPage() {
   const showCode = needsCode || mfaToken !== null;
 
   const fail = (err: unknown) => {
-    setError(err instanceof ApiError ? err.message : SERVER_ERROR_MESSAGE);
+    if (!(err instanceof ApiError)) return setError(SERVER_ERROR_MESSAGE);
+    // Wrong password too many times: the server's text has the wait time ("... in 15 minutes."), shown in the chosen language.
+    if (err.code === "LOGIN_LOCKED") {
+      const n = /(\d+)/.exec(err.message)?.[1] ?? "15";
+      return setError(t.locked.replace("{n}", n));
+    }
+    if (err.status === 429) return setError(t.tooMany);
+    setError(err.message);
   };
 
   const onSubmit = (e: React.FormEvent) => {
@@ -308,12 +315,6 @@ export default function LoginPage() {
           )}
         </form>
 
-        <p className="mt-8 text-center text-xs text-muted-foreground">
-          {t.newRestaurant}{" "}
-          <Link href="/signup" className="font-medium text-foreground hover:underline">
-            {t.create}
-          </Link>
-        </p>
       </motion.div>
     </main>
   );

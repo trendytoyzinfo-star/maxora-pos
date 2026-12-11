@@ -9,6 +9,7 @@
  */
 import {
   ForbiddenException,
+  HttpException,
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -37,6 +38,15 @@ const PLATFORM_PASSWORD = 'PlatformPass1!';
 const RESTAURANT_EMAIL = 'owner@demo.local';
 const RESTAURANT_PASSWORD = 'Password123!';
 const GENERIC = 'Invalid credentials';
+
+/** A locked identifier gets a clear 429 (with a stable code), never the generic 401. */
+function expectLocked(err: unknown) {
+  expect(err).toBeInstanceOf(HttpException);
+  const e = err as HttpException;
+  expect(e.getStatus()).toBe(429);
+  expect(e.getResponse()).toMatchObject({ code: 'LOGIN_LOCKED' });
+  expect((e.getResponse() as { message: string }).message).toMatch(/^Too many wrong attempts\. Try again in \d+ minutes?\.$/);
+}
 
 const platformUser = {
   id: 'p1',
@@ -254,8 +264,7 @@ describe('UnifiedAuthService', () => {
       expect.objectContaining({ failedAttempts: 1 }),
     );
     const err = await svc.login(dto(PLATFORM_EMAIL, PLATFORM_PASSWORD)).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UnauthorizedException);
-    expect((err as UnauthorizedException).message).toBe(GENERIC);
+    expectLocked(err);
   });
 
   it('lockout also applies to restaurant identifiers and to unknown ones alike', async () => {
@@ -266,8 +275,34 @@ describe('UnifiedAuthService', () => {
       }
     }
     const err = await svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UnauthorizedException);
-    expect((err as UnauthorizedException).message).toBe(GENERIC);
+    expectLocked(err);
+  });
+
+  it('the 5th wrong try already says too many attempts, and the first 4 stay generic', async () => {
+    const { svc } = build();
+    for (let i = 0; i < 4; i++) {
+      const err = await svc.login(dto(RESTAURANT_EMAIL, `bad-${i}`)).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UnauthorizedException);
+      expect((err as UnauthorizedException).message).toBe(GENERIC);
+    }
+    const fifth = await svc.login(dto(RESTAURANT_EMAIL, 'bad-4')).catch((e: unknown) => e);
+    expectLocked(fifth);
+    expect((fifth as HttpException).getResponse()).toMatchObject({ message: 'Too many wrong attempts. Try again in 15 minutes.' });
+  });
+
+  it('the wait time shrinks as the lock runs down', async () => {
+    const store = fakeLockoutStore();
+    store.rows.set(RESTAURANT_EMAIL.toLowerCase(), {
+      key: RESTAURANT_EMAIL.toLowerCase(),
+      failedCount: 0,
+      lockedUntil: new Date(Date.now() + 90 * 1000),
+    });
+    const { svc } = build({ lockout: store });
+    const err = await svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
+    expectLocked(err);
+    expect((err as HttpException).getResponse()).toMatchObject({
+      message: 'Too many wrong attempts. Try again in 2 minutes.',
+    });
   });
 
   it('lockout is stored in the database, so a backend restart does not clear it', async () => {
@@ -281,8 +316,7 @@ describe('UnifiedAuthService', () => {
     // A brand-new service sharing the same table = the backend after a restart.
     const second = build({ lockout: store });
     const err = await second.svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UnauthorizedException);
-    expect((err as UnauthorizedException).message).toBe(GENERIC);
+    expectLocked(err);
   });
 
   it('a stored lockout ends after its window, and a success clears the counter', async () => {
@@ -311,8 +345,7 @@ describe('UnifiedAuthService', () => {
       await svc.login(dto(RESTAURANT_EMAIL, `bad-${i}`)).catch(() => undefined);
     }
     const err = await svc.login(dto(RESTAURANT_EMAIL, RESTAURANT_PASSWORD)).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(UnauthorizedException);
-    expect((err as UnauthorizedException).message).toBe(GENERIC);
+    expectLocked(err);
   });
 
   it('a success clears earlier failures', async () => {

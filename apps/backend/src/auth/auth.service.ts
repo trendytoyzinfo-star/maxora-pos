@@ -16,6 +16,8 @@ import {
   type PinLoginDto,
   type RegisterDto,
   type SessionUser,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
 } from '@maxora/types';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
@@ -60,10 +62,10 @@ export class AuthService {
    * "temporary password" flag and returns a fresh session for this browser.
    */
   async changePassword(userId: string, currentPassword: string, newPassword: string) {
-    if (newPassword.length < 10) {
-      throw new BadRequestException('The new password must be at least 10 characters.');
+    if (newPassword.length < PASSWORD_MIN_LENGTH) {
+      throw new BadRequestException(`The new password must be at least ${PASSWORD_MIN_LENGTH} characters.`);
     }
-    if (newPassword.length > 128) {
+    if (newPassword.length > PASSWORD_MAX_LENGTH) {
       throw new BadRequestException('The new password is too long.');
     }
     const user = await this.prisma.user.findUnique({
@@ -188,11 +190,17 @@ export class AuthService {
       user = await this.findLoginCandidate(id, dto.password);
     }
     // The password is right but the account was blocked: say so (only ever shown with the correct password).
-    if (!user && (await this.blockedAccountMatches(id, dto.password))) {
-      throw new ForbiddenException({
-        message: 'This account is blocked. Please contact support or your restaurant owner.',
-        code: 'ACCOUNT_BLOCKED',
-      });
+    if (!user) {
+      const blocked = await this.blockedAccountMatches(id, dto.password);
+      if (blocked) {
+        throw new ForbiddenException({
+          // An owner is only ever blocked by the platform team; staff are switched off by their owner.
+          message: blocked.isOwner
+            ? 'This account is blocked. Please contact support.'
+            : 'Your account is switched off. Please ask your restaurant owner to switch it on.',
+          code: 'ACCOUNT_BLOCKED',
+        });
+      }
     }
     if (!user) {
       // Spend comparable time when the ID is unknown, so timing does not reveal it.
@@ -233,27 +241,27 @@ export class AuthService {
     return this.issueSession(user, dto.deviceId);
   }
 
-  /** True when this login ID and password belong to a blocked account (isActive = false). Asked only after no active account matched. */
-  private async blockedAccountMatches(id: string, password: string): Promise<boolean> {
+  /** Set when this login ID and password belong to a blocked account (isActive = false). Asked only after no active account matched. */
+  private async blockedAccountMatches(id: string, password: string): Promise<{ isOwner: boolean } | null> {
     const tail = id.replace(/\D/g, '').slice(-10);
     const candidates = id.includes('@')
       ? await this.prisma.user.findMany({
           where: { email: id, isActive: false },
-          select: { passwordHash: true, phone: true },
+          select: { passwordHash: true, phone: true, role: { select: { name: true } } },
           take: 10,
         })
       : tail.length >= 6
         ? await this.prisma.user.findMany({
             where: { isActive: false, phone: { endsWith: tail.slice(-6) } },
-            select: { passwordHash: true, phone: true },
+            select: { passwordHash: true, phone: true, role: { select: { name: true } } },
             take: 10,
           })
         : [];
     for (const u of candidates) {
       if (!id.includes('@') && (u.phone ?? '').replace(/\D/g, '').slice(-10) !== tail) continue;
-      if (await bcrypt.compare(password, u.passwordHash)) return true;
+      if (await bcrypt.compare(password, u.passwordHash)) return { isOwner: u.role.name === 'OWNER' };
     }
-    return false;
+    return null;
   }
 
   /** Phone-number login: compare real digits, then the password, against every active match. */

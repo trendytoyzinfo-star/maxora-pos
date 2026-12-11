@@ -13,11 +13,13 @@ import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { useRegister } from "@/hooks/use-auth";
+import { useSetupStatus } from "@/hooks/use-setup-status";
 import { ApiError } from "@/lib/api";
 
 export default function SignupPage() {
   const router = useRouter();
   const register = useRegister();
+  const { data: setup } = useSetupStatus();
   const { note, clear, toast } = useNoteToast();
   const prefersReducedMotion = useReducedMotion();
   const {
@@ -34,6 +36,29 @@ export default function SignupPage() {
       },
     });
   };
+
+  // Once a restaurant exists the server keeps sign-up closed (unless the host opted in): say so up front.
+  if (setup && setup.signupOpen === false) {
+    return (
+      <main className="flex flex-1 items-center justify-center bg-background px-4 py-10">
+        <div className="flex w-full max-w-sm flex-col items-center gap-4 text-center">
+          <Link href="/">
+            <Logo size={44} />
+          </Link>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">Sign-up is closed</h1>
+          <p className="text-sm text-muted-foreground">
+            This server already has a restaurant. Ask the restaurant owner to create your account.
+          </p>
+          <Link
+            href="/login"
+            className="inline-flex h-11 w-full items-center justify-center rounded-lg bg-primary text-sm font-medium text-primary-foreground hover:opacity-90"
+          >
+            Go to sign in
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-background px-4 py-10">
@@ -115,7 +140,7 @@ export default function SignupPage() {
               id="password"
               
               autoComplete="new-password"
-              placeholder="At least 8 characters"
+              placeholder="At least 10 characters"
               {...field("password")}
             />
             {errors.password && (

@@ -1,5 +1,7 @@
 import {
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -57,7 +59,7 @@ export class UnifiedAuthService {
   async login(dto: UnifiedLoginDto, ip?: string, userAgent?: string): Promise<UnifiedLoginResult> {
     const id = dto.identifier.trim();
     const key = id.toLowerCase();
-    const locked = await this.isLocked(key);
+    const lockedMs = await this.lockRemainingMs(key);
 
     // --- Platform leg: email + password only. Always spends one real Argon2
     // verify (a dummy hash when the account is missing / unusable / not in
@@ -77,8 +79,9 @@ export class UnifiedAuthService {
     // --- Restaurant leg: the existing logic, untouched.
     const restaurant = await this.restaurantAttempt(dto, id);
 
-    // A locked identifier gets the same generic failure, after the same work.
-    if (locked) throw new UnauthorizedException(GENERIC_ERROR);
+    // A locked identifier is told so (after the same work). Safe to say: unknown identifiers lock exactly
+    // like real ones, so this reveals nothing about which accounts exist.
+    if (lockedMs > 0) throw this.lockedError(lockedMs);
 
     // Right password, but a Super Admin suspended this account: say so (only shown with the correct password).
     if (platformSuspended && restaurant.kind !== 'ok') {
@@ -124,7 +127,22 @@ export class UnifiedAuthService {
         })
         .catch(() => undefined);
     }
+    // The failure that triggers the lock already says so, instead of one more "Invalid credentials".
+    if (justLocked) throw this.lockedError(LOCKOUT_MS);
     throw new UnauthorizedException(GENERIC_ERROR);
+  }
+
+  /** 429 with a stable code, so the sign-in page can show a clear message and the wait time. */
+  private lockedError(remainingMs: number): HttpException {
+    const minutes = Math.max(1, Math.ceil(remainingMs / 60_000));
+    return new HttpException(
+      {
+        message: `Too many wrong attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+        code: 'LOGIN_LOCKED',
+        retryAfterSeconds: Math.max(1, Math.ceil(remainingMs / 1000)),
+      },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
   }
 
   // -------------------------------------------------------------------------
@@ -207,16 +225,18 @@ export class UnifiedAuthService {
     );
   }
 
-  private async isLocked(key: string): Promise<boolean> {
+  /** Milliseconds this identifier stays locked (0 = not locked). */
+  private async lockRemainingMs(key: string): Promise<number> {
     try {
       const row = await this.prisma.authLockout.findUnique({ where: { key } });
-      if (!row?.lockedUntil) return false;
-      if (row.lockedUntil.getTime() > Date.now()) return true;
+      if (!row?.lockedUntil) return 0;
+      const left = row.lockedUntil.getTime() - Date.now();
+      if (left > 0) return left;
       await this.prisma.authLockout.deleteMany({ where: { key } }); // window over
-      return false;
+      return 0;
     } catch (err) {
       this.warnStoreDown(err);
-      return this.memIsLocked(key);
+      return this.memLockRemainingMs(key);
     }
   }
 
@@ -259,12 +279,12 @@ export class UnifiedAuthService {
 
   // --- in-memory fallback ------------------------------------------------------
 
-  private memIsLocked(key: string): boolean {
+  private memLockRemainingMs(key: string): number {
     const f = this.failures.get(key);
-    if (!f) return false;
-    if (f.lockedUntil && f.lockedUntil > Date.now()) return true;
+    if (!f) return 0;
+    if (f.lockedUntil && f.lockedUntil > Date.now()) return f.lockedUntil - Date.now();
     if (f.lockedUntil) this.failures.delete(key); // window over
-    return false;
+    return 0;
   }
 
   private memRecordFailure(key: string): boolean {

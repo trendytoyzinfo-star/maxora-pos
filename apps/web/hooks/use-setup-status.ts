@@ -10,7 +10,7 @@ import { api } from "@/lib/api";
 export function useSetupStatus() {
   return useQuery({
     queryKey: ["auth", "setup-status"],
-    queryFn: () => api.get<{ isSetup: boolean }>("/auth/setup-status"),
+    queryFn: () => api.get<{ isSetup: boolean; signupOpen?: boolean }>("/auth/setup-status"),
     staleTime: 60_000,
   });
 }

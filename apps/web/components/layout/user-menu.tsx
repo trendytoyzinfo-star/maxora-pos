@@ -1,8 +1,7 @@
 "use client";
 
 import type { SessionUser } from "@maxora/types";
-import { LogOut, Moon, Server, Sun, Trash2, LifeBuoy } from "lucide-react";
-import { useState } from "react";
+import { LogOut, Moon, Server, Sun, LifeBuoy } from "lucide-react";
 import { useTheme } from "next-themes";
 import { useRouter } from "next/navigation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -14,7 +13,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { DeleteAccountDialog } from "@/components/layout/delete-account-dialog";
 import { SupportNotifier } from "@/components/layout/support-notifier";
 import { useLogout } from "@/hooks/use-auth";
 import { changeServer, isNativeApp } from "@/lib/native";
@@ -33,9 +31,6 @@ export function UserMenu({ user }: { user?: SessionUser }) {
   const { theme, setTheme } = useTheme();
   const logout = useLogout();
   const router = useRouter();
-  const [deleting, setDeleting] = useState(false);
-  // The owner cannot delete their own account (the restaurant would lose its owner).
-  const canDeleteOwnAccount = user?.roleName !== "OWNER";
 
   return (
     <div className="flex items-center gap-2">
@@ -83,15 +78,8 @@ export function UserMenu({ user }: { user?: SessionUser }) {
               Change server
             </DropdownMenuItem>
           )}
-          {canDeleteOwnAccount && (
-            <DropdownMenuItem onClick={() => setDeleting(true)}>
-              <Trash2 className="h-4 w-4" />
-              Delete my account
-            </DropdownMenuItem>
-          )}
         </DropdownMenuContent>
       </DropdownMenu>
-      <DeleteAccountDialog open={deleting} onOpenChange={setDeleting} />
     </div>
   );
 }

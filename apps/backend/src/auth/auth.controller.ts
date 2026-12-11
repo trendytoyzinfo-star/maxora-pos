@@ -228,7 +228,9 @@ export class AuthController {
   @Get('setup-status')
   async setupStatus() {
     const isSetup = await this.authService.hasAnyRestaurant();
-    return { isSetup };
+    // Sign-up is first-run setup; once a restaurant exists it stays closed unless the host opts in.
+    const signupOpen = !isSetup || process.env.ALLOW_PUBLIC_SIGNUP === 'true';
+    return { isSetup, signupOpen };
   }
 
   private setSessionCookie(res: Response, token: string) {
