@@ -8,6 +8,11 @@ const newPasswordSchema = z
   .min(PASSWORD_MIN_LENGTH, `At least ${PASSWORD_MIN_LENGTH} characters`)
   .max(PASSWORD_MAX_LENGTH, "Password is too long");
 
+/** Lowercase + trim an email. Har jagah use karo jahan email store ya lookup hota hai. */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export const loginSchema = z.object({
   // Login ID: an email address or a phone number (delivery riders sign in with their phone).
   email: z.string().trim().min(3).max(200),

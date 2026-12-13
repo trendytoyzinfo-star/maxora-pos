@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export interface StaffMember {
+  hasPin?: boolean;
   id: string;
   name: string;
   email: string | null;

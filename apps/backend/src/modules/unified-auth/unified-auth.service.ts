@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import type { SessionUser, UnifiedLoginDto } from '@maxora/types';
+import { normalizeEmail } from '@maxora/types';
 import { AuthService } from '../../auth/auth.service';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -57,7 +58,8 @@ export class UnifiedAuthService {
   ) {}
 
   async login(dto: UnifiedLoginDto, ip?: string, userAgent?: string): Promise<UnifiedLoginResult> {
-    const id = dto.identifier.trim();
+    const raw = dto.identifier.trim();
+    const id = raw.includes('@') ? normalizeEmail(raw) : raw;
     const key = id.toLowerCase();
     const lockedMs = await this.lockRemainingMs(key);
 

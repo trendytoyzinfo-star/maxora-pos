@@ -1,5 +1,6 @@
 <div align="center">
 
+
 <img src="apps/web/public/logo.png" alt="Maxora POS logo" width="120">
 
 <img src="docs/maxora-cover.jpg" alt="Illustrative evening scene in an independent restaurant" width="100%">

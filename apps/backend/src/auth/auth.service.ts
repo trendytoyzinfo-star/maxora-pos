@@ -19,6 +19,7 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
 } from '@maxora/types';
+import { normalizeEmail } from '@maxora/types';
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { TwoFactorService } from './two-factor.service';
@@ -166,7 +167,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const include = permissionInclude;
-    const id = dto.email.trim();
+    const id = dto.email.includes('@') ? normalizeEmail(dto.email) : dto.email.trim();
     let user: Awaited<ReturnType<typeof this.findLoginCandidate>> = null;
     // An email address, or a phone number as the login ID (delivery riders).
     // Every failure gives the same message so nothing reveals which IDs exist.
@@ -293,8 +294,9 @@ export class AuthService {
         'Sign-up is closed on this server. Ask the restaurant owner to create your account.',
       );
     }
+    const email = normalizeEmail(dto.email);
     const existing = await this.prisma.user.findFirst({
-      where: { email: dto.email },
+      where: { email },
     });
     if (existing) {
       throw new BadRequestException(
@@ -352,7 +354,7 @@ export class AuthService {
           restaurantId: restaurant.id,
           roleId: ownerRoleId,
           name: dto.ownerName,
-          email: dto.email,
+          email,
           passwordHash,
         },
         include: permissionInclude,

@@ -12,6 +12,7 @@ import type {
   SetPermissionOverridesDto,
   UpdateStaffDto,
 } from '@maxora/types';
+import { normalizeEmail } from '@maxora/types';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { AuditService } from '../../audit/audit.service';
@@ -80,13 +81,15 @@ export class UsersService {
     await this.assertBranchesInRestaurant(restaurantId, dto.branchIds);
     await this.assertDepartmentInRestaurant(restaurantId, dto.departmentId);
 
-    if (dto.email) {
+    const email = dto.email ? normalizeEmail(dto.email) : null;
+    if (email) {
+      // Global duplicate check: one email = one account across the whole server.
       const existing = await this.prisma.user.findFirst({
-        where: { restaurantId, email: dto.email },
+        where: { email },
       });
       if (existing) {
         throw new ConflictException(
-          'A staff account with this email already exists',
+          'An account with this email already exists',
         );
       }
     }
@@ -94,15 +97,18 @@ export class UsersService {
     await assertPlanAllows(this.prisma, restaurantId, 'staff');
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
+    const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
     const user = await this.prisma.user.create({
       data: {
         restaurantId,
         name: dto.name,
-        email: dto.email,
+        email,
         phone: dto.phone,
         roleId: dto.roleId,
         departmentId: dto.departmentId ?? undefined,
         passwordHash,
+        pinHash,
+        mustChangePassword: dto.mustChangePassword ?? false,
         branches: {
           create: dto.branchIds.map((branchId) => ({ branchId })),
         },
@@ -181,20 +187,41 @@ export class UsersService {
       await assertPlanAllows(this.prisma, restaurantId, 'staff');
     }
 
+    const email = dto.email !== undefined
+      ? dto.email
+        ? normalizeEmail(dto.email)
+        : null
+      : undefined;
+    if (email) {
+      const clash = await this.prisma.user.findFirst({
+        where: { email, id: { not: id } },
+      });
+      if (clash) {
+        throw new ConflictException(
+          'An account with this email already exists',
+        );
+      }
+    }
+
     const passwordHash = dto.password
       ? await bcrypt.hash(dto.password, 12)
       : undefined;
+    // pin === null -> PIN remove; string -> naya PIN; undefined -> kuch nahi.
+    const pinHash =
+      dto.pin === null ? null : dto.pin ? await bcrypt.hash(dto.pin, 10) : undefined;
 
     const updated = await this.prisma.user.update({
       where: { id },
       data: {
         name: dto.name,
-        email: dto.email,
+        email,
         phone: dto.phone,
         roleId: dto.roleId,
         departmentId: dto.departmentId,
         isActive: dto.isActive,
         passwordHash,
+        pinHash,
+        mustChangePassword: dto.mustChangePassword,
         // A new password ends every session signed in with the old one.
         ...(passwordHash ? { sessionsValidFrom: new Date() } : {}),
         ...(dto.branchIds

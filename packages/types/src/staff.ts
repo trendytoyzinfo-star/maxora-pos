@@ -12,6 +12,10 @@ export const createStaffSchema = z.object({
   roleId: z.string().min(1),
   branchIds: z.array(z.string()).min(1),
   departmentId: z.string().min(1).nullable().optional(),
+  // Quick-switch PIN (4-8 digits); bcrypt-hashed server-side.
+  pin: z.string().regex(/^\d{4,8}$/, 'PIN must be 4 to 8 digits').optional(),
+  // Force a password change at next sign-in (temporary password flow).
+  mustChangePassword: z.boolean().optional(),
 });
 export type CreateStaffDto = z.infer<typeof createStaffSchema>;
 
@@ -28,6 +32,9 @@ export const updateStaffSchema = z.object({
     .max(PASSWORD_MAX_LENGTH, "Password is too long")
     .optional(),
   departmentId: z.string().min(1).nullable().optional(),
+  // Set ya clear PIN. null = PIN remove.
+  pin: z.string().regex(/^\d{4,8}$/, 'PIN must be 4 to 8 digits').nullable().optional(),
+  mustChangePassword: z.boolean().optional(),
 });
 export type UpdateStaffDto = z.infer<typeof updateStaffSchema>;
 
