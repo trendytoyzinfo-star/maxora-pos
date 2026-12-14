@@ -1,0 +1,99 @@
+# Maxora POS — PRODUCTION stack (Caddy HTTPS + web + backend + postgres).
+# Run via deploy/deploy.sh (it passes the right --env-file). Only Caddy is
+# reachable from the internet (ports 80/443). No updater, no USB mounts.
+name: maxora
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: maxora-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: maxora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+      POSTGRES_DB: maxora
+    expose:
+      - "5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maxora"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ..
+      dockerfile: apps/backend/Dockerfile
+      args:
+        APP_VERSION: "${APP_VERSION:-prod}"
+    image: maxora-pos-backend:prod
+    container_name: maxora-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: "postgresql://maxora:${POSTGRES_PASSWORD}@postgres:5432/maxora"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      JWT_EXPIRES_IN: "12h"
+      PLATFORM_JWT_SECRET: ${PLATFORM_JWT_SECRET:?set PLATFORM_JWT_SECRET in deploy/.env}
+      PLATFORM_REQUIRE_2FA: "${PLATFORM_REQUIRE_2FA:-false}"
+      PLATFORM_LEGAL_NAME: "${PLATFORM_LEGAL_NAME:-}"
+      PLATFORM_ADDRESS: "${PLATFORM_ADDRESS:-}"
+      PLATFORM_GSTIN: "${PLATFORM_GSTIN:-}"
+      PLATFORM_PHONE: "${PLATFORM_PHONE:-}"
+      PLATFORM_EMAIL: "${PLATFORM_EMAIL:-}"
+      PLATFORM_WEBSITE: "${PLATFORM_WEBSITE:-}"
+      PLATFORM_UPI_ID: "${PLATFORM_UPI_ID:-}"
+      PLATFORM_BANK_DETAILS: "${PLATFORM_BANK_DETAILS:-}"
+      BILLING_GRACE_DAYS: "${BILLING_GRACE_DAYS:-7}"
+      PORT: "4000"
+      CORS_ORIGIN: "${FRONTEND_ORIGIN:?set FRONTEND_ORIGIN in deploy/.env}"
+      COOKIE_SECURE: "true"
+      TRUST_PROXY: "${TRUST_PROXY:-2}"
+      ALLOW_PUBLIC_SIGNUP: "${ALLOW_PUBLIC_SIGNUP:-false}"
+      PUBLIC_BASE_URL: "${FRONTEND_ORIGIN}"
+      INTEGRATION_SECRET_KEY: "${INTEGRATION_SECRET_KEY:-}"
+      UPLOADS_DIR: "/data/uploads"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    expose:
+      - "4000"
+    volumes:
+      - uploads_data:/data/uploads
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        BACKEND_URL: "http://backend:4000"
+    image: maxora-pos-web:prod
+    container_name: maxora-web
+    restart: unless-stopped
+    depends_on:
+      - backend
+    expose:
+      - "3000"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: maxora-caddy
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: "${SITE_ADDRESS:?set SITE_ADDRESS in deploy/.env}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  pg_data:
+  uploads_data:
+  caddy_data:
+  caddy_config:

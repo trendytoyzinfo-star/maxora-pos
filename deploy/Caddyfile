@@ -1,0 +1,6 @@
+# SITE_ADDRESS = your hostname, e.g. 65-1-2-3.sslip.io (or your real domain later).
+# Caddy gets and renews the HTTPS certificate by itself.
+{$SITE_ADDRESS} {
+	encode gzip
+	reverse_proxy web:3000
+}

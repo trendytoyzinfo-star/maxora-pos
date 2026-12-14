@@ -21,3 +21,4 @@ windows/msix/Launcher/bin/
 windows/msix/Launcher/obj/
 
 apps/backend/uploads/
+deploy/.env
