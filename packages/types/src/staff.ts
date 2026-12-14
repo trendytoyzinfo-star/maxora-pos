@@ -3,7 +3,7 @@ import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from "./auth";
 
 // --- Login PIN (quick sign-in on a shared terminal) ---------------------------
 
-/** Too easy to guess: 0000, 1234, 4321, 1212, 123123 ... (a PIN is only 4 to 8 digits, so the obvious ones go first). */
+/** Too easy to guess: 0000, 1234, 4321, 1212, 123123 ... (a PIN is only 6 to 8 digits, so the obvious ones go first). */
 export function isWeakPin(pin: string): boolean {
   if (!/^\d+$/.test(pin) || pin.length < 2) return true;
   if (/^(\d)\1+$/.test(pin)) return true; // 1111
@@ -18,7 +18,7 @@ export function isWeakPin(pin: string): boolean {
 
 export const pinSchema = z
   .string()
-  .regex(/^\d{4,8}$/, "PIN must be 4 to 8 digits")
+  .regex(/^\d{6,8}$/, "PIN must be 6 to 8 digits")
   .refine((p) => !isWeakPin(p), "Choose a PIN that is harder to guess (not 1234, 1111, 1212 ...)");
 
 /** pin = null removes the PIN. Changing your own PIN also needs your password. */

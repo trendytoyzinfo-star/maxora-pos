@@ -158,7 +158,7 @@ export function AddStaffDialog() {
                 inputMode="numeric"
                 autoComplete="off"
                 maxLength={8}
-                placeholder="4 to 8 digits"
+                placeholder="6 to 8 digits"
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
               />

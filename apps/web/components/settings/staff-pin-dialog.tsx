@@ -77,7 +77,7 @@ export function StaffPinDialog({ member, isSelf }: { member: StaffMember; isSelf
           <DialogHeader>
             <DialogTitle>{member.hasPin ? "Change PIN" : "Set PIN"} for {member.name}</DialogTitle>
             <DialogDescription>
-              A PIN (4 to 8 digits) lets {isSelf ? "you" : "them"} sign in quickly on the login page&apos;s PIN tab.
+              A PIN (6 to 8 digits) lets {isSelf ? "you" : "them"} sign in quickly on the login page&apos;s PIN tab.
               {member.twoFactorEnabled ? " PIN sign-in stays off while two-factor authentication is on." : ""}
             </DialogDescription>
           </DialogHeader>
