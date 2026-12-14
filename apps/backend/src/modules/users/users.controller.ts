@@ -14,6 +14,7 @@ import {
   createStaffSchema,
   departmentSchema,
   setPermissionOverridesSchema,
+  setPinSchema,
   updateStaffSchema,
   type SessionUser,
 } from '@maxora/types';
@@ -60,6 +61,23 @@ export class UsersController {
     @Body() body: unknown,
   ) {
     return this.usersService.update(
+      user.restaurantId,
+      user.id,
+      id,
+      body as never,
+      user,
+    );
+  }
+
+  @Auth('users.manage')
+  @Put(':id/pin')
+  @UsePipes(new ZodValidationPipe(setPinSchema))
+  setPin(
+    @CurrentUser() user: SessionUser,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.usersService.setPin(
       user.restaurantId,
       user.id,
       id,

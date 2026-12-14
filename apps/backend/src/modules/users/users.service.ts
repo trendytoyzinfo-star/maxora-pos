@@ -10,9 +10,9 @@ import type {
   CreateStaffDto,
   DepartmentDto,
   SetPermissionOverridesDto,
+  SetPinDto,
   UpdateStaffDto,
 } from '@maxora/types';
-import { normalizeEmail } from '@maxora/types';
 import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { AuditService } from '../../audit/audit.service';
@@ -20,6 +20,12 @@ import {
   assertMayManageRole,
   userCeilingSubject,
 } from '../../common/privilege-ceiling';
+import {
+  assertEmailFree,
+  assertPhoneFree,
+  normalizeEmail,
+  phoneKey,
+} from '../../common/account-identity';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertPlanAllows } from '../platform/plan-limits';
 
@@ -29,6 +35,8 @@ const SELECT = {
   email: true,
   phone: true,
   isActive: true,
+  pinHash: true, // turned into `hasPin` below; the hash itself is never returned
+  twoFactorEnabled: true,
   createdAt: true,
   roleId: true,
   role: { select: { id: true, name: true, label: true } },
@@ -45,6 +53,12 @@ const SELECT = {
   branches: { select: { branch: { select: { id: true, name: true } } } },
 } as const;
 
+/** Replace the PIN hash with a plain yes/no before a staff row leaves the server. */
+function withPinFlag<T extends { pinHash: string | null }>(row: T) {
+  const { pinHash, ...rest } = row;
+  return { ...rest, hasPin: pinHash !== null };
+}
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -52,12 +66,13 @@ export class UsersService {
     private readonly audit: AuditService,
   ) {}
 
-  list(restaurantId: string) {
-    return this.prisma.user.findMany({
+  async list(restaurantId: string) {
+    const rows = await this.prisma.user.findMany({
       where: { restaurantId },
       select: SELECT,
       orderBy: { createdAt: 'asc' },
     });
+    return rows.map(withPinFlag);
   }
 
   listRoles(restaurantId: string) {
@@ -81,47 +96,47 @@ export class UsersService {
     await this.assertBranchesInRestaurant(restaurantId, dto.branchIds);
     await this.assertDepartmentInRestaurant(restaurantId, dto.departmentId);
 
-    const email = dto.email ? normalizeEmail(dto.email) : null;
-    if (email) {
-      // Global duplicate check: one email = one account across the whole server.
-      const existing = await this.prisma.user.findFirst({
-        where: { email },
-      });
-      if (existing) {
-        throw new ConflictException(
-          'An account with this email already exists',
-        );
-      }
-    }
+    // One email / phone per account on the whole server (sign-in finds accounts by them).
+    const email = normalizeEmail(dto.email);
+    const phone = dto.phone?.trim() || null;
+    if (email) await assertEmailFree(this.prisma, email);
+    if (phone) await assertPhoneFree(this.prisma, phone);
 
     await assertPlanAllows(this.prisma, restaurantId, 'staff');
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
-    const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 10) : null;
-    const user = await this.prisma.user.create({
+    const pinHash = dto.pin ? await bcrypt.hash(dto.pin, 12) : undefined;
+    const created = await this.prisma.user.create({
       data: {
         restaurantId,
         name: dto.name,
         email,
-        phone: dto.phone,
+        phone,
+        pinHash,
+        mustChangePassword: dto.mustChangePassword === true,
         roleId: dto.roleId,
         departmentId: dto.departmentId ?? undefined,
         passwordHash,
-        pinHash,
-        mustChangePassword: dto.mustChangePassword ?? false,
         branches: {
           create: dto.branchIds.map((branchId) => ({ branchId })),
         },
       },
       select: SELECT,
     });
+    const user = withPinFlag(created);
 
     await this.audit.record({
       userId: actorId,
       action: 'staff.created',
       entity: 'User',
       entityId: user.id,
-      metadata: { name: user.name, email: user.email, roleId: user.roleId },
+      metadata: {
+        name: user.name,
+        email: user.email,
+        roleId: user.roleId,
+        pinSet: user.hasPin,
+        mustChangePassword: dto.mustChangePassword === true,
+      },
     });
 
     return user;
@@ -182,48 +197,39 @@ export class UsersService {
     }
     await this.assertDepartmentInRestaurant(restaurantId, dto.departmentId);
 
+    // A changed email or phone must not clash with any other account on the server.
+    const email = dto.email === undefined ? undefined : normalizeEmail(dto.email);
+    const phone = dto.phone === undefined ? undefined : dto.phone.trim() || null;
+    if (email && email !== (existing.email ?? '').toLowerCase()) {
+      await assertEmailFree(this.prisma, email, id);
+    }
+    if (phone && phoneKey(phone) !== phoneKey(existing.phone)) {
+      await assertPhoneFree(this.prisma, phone, id);
+    }
+
     // Re-enabling a disabled account counts against the plan like a new one.
     if (dto.isActive === true && !existing.isActive) {
       await assertPlanAllows(this.prisma, restaurantId, 'staff');
     }
 
-    const email = dto.email !== undefined
-      ? dto.email
-        ? normalizeEmail(dto.email)
-        : null
-      : undefined;
-    if (email) {
-      const clash = await this.prisma.user.findFirst({
-        where: { email, id: { not: id } },
-      });
-      if (clash) {
-        throw new ConflictException(
-          'An account with this email already exists',
-        );
-      }
-    }
-
     const passwordHash = dto.password
       ? await bcrypt.hash(dto.password, 12)
       : undefined;
-    // pin === null -> PIN remove; string -> naya PIN; undefined -> kuch nahi.
-    const pinHash =
-      dto.pin === null ? null : dto.pin ? await bcrypt.hash(dto.pin, 10) : undefined;
 
-    const updated = await this.prisma.user.update({
+    const updatedRow = await this.prisma.user.update({
       where: { id },
       data: {
         name: dto.name,
         email,
-        phone: dto.phone,
+        phone,
         roleId: dto.roleId,
         departmentId: dto.departmentId,
         isActive: dto.isActive,
         passwordHash,
-        pinHash,
-        mustChangePassword: dto.mustChangePassword,
-        // A new password ends every session signed in with the old one.
-        ...(passwordHash ? { sessionsValidFrom: new Date() } : {}),
+        // A new password ends every session signed in with the old one, and may ask for a new one at next sign-in.
+        ...(passwordHash
+          ? { sessionsValidFrom: new Date(), mustChangePassword: dto.mustChangePassword === true }
+          : {}),
         ...(dto.branchIds
           ? {
               branches: {
@@ -235,6 +241,7 @@ export class UsersService {
       },
       select: SELECT,
     });
+    const updated = withPinFlag(updatedRow);
 
     // Never log `dto.password`/`passwordHash` — only the fields it's safe
     // for an owner reviewing history to see. `passwordChanged` is a boolean
@@ -253,10 +260,65 @@ export class UsersService {
         isActive: dto.isActive,
         branchIds: dto.branchIds,
         passwordChanged: Boolean(dto.password),
+        mustChangePassword: dto.password ? dto.mustChangePassword === true : undefined,
       },
     });
 
     return updated;
+  }
+
+  /**
+   * Set, change or remove (pin = null) the quick-sign-in PIN of a staff account. The PIN is hashed like a password
+   * and never returned or logged. Your own PIN also needs your current password; someone else's needs the same
+   * rank over them as editing their password.
+   */
+  async setPin(
+    restaurantId: string,
+    actorId: string,
+    id: string,
+    dto: SetPinDto,
+    actor: SessionUser,
+  ) {
+    const existing = await this.prisma.user.findFirst({
+      where: { id, restaurantId },
+      include: {
+        role: { include: { permissions: { include: { permission: true } } } },
+        permissionOverrides: { include: { permission: true } },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException('Staff account not found');
+    }
+    if (id === actorId) {
+      const passwordOk =
+        !!dto.currentPassword &&
+        (await bcrypt.compare(dto.currentPassword, existing.passwordHash));
+      if (!passwordOk) {
+        throw new BadRequestException(
+          'Enter your current password to change your own PIN.',
+        );
+      }
+    } else {
+      assertMayManageRole(actor, userCeilingSubject(existing));
+    }
+
+    const pinHash = dto.pin === null ? null : await bcrypt.hash(dto.pin, 12);
+    await this.prisma.user.update({ where: { id }, data: { pinHash } });
+
+    // Never log the PIN or its hash: only that it changed.
+    await this.audit.record({
+      userId: actorId,
+      action: pinHash ? 'staff.pin_set' : 'staff.pin_removed',
+      entity: 'User',
+      entityId: id,
+      metadata: { pinChanged: true },
+    });
+
+    return {
+      hasPin: pinHash !== null,
+      // PIN sign-in stays off for accounts with two-factor authentication.
+      pinLoginAvailable: pinHash !== null && !existing.twoFactorEnabled,
+    };
   }
 
   async remove(
@@ -503,10 +565,12 @@ export class UsersService {
       },
     });
 
-    return this.prisma.user.findFirstOrThrow({
-      where: { id: targetId },
-      select: SELECT,
-    });
+    return withPinFlag(
+      await this.prisma.user.findFirstOrThrow({
+        where: { id: targetId },
+        select: SELECT,
+      }),
+    );
   }
 
   private async assertDepartmentInRestaurant(

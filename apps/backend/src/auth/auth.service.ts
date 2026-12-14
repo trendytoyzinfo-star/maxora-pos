@@ -19,8 +19,8 @@ import {
   PASSWORD_MAX_LENGTH,
   PASSWORD_MIN_LENGTH,
 } from '@maxora/types';
-import { normalizeEmail } from '@maxora/types';
 import * as bcrypt from 'bcrypt';
+import { assertEmailFree, normalizeEmail } from '../common/account-identity';
 import { PrismaService } from '../prisma/prisma.service';
 import { TwoFactorService } from './two-factor.service';
 import {
@@ -167,7 +167,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const include = permissionInclude;
-    const id = dto.email.includes('@') ? normalizeEmail(dto.email) : dto.email.trim();
+    const id = dto.email.trim();
     let user: Awaited<ReturnType<typeof this.findLoginCandidate>> = null;
     // An email address, or a phone number as the login ID (delivery riders).
     // Every failure gives the same message so nothing reveals which IDs exist.
@@ -176,7 +176,7 @@ export class AuthService {
       // the one whose password matches. Picking an arbitrary first row let a second restaurant's staff account
       // with the same email shadow the real one and lock its owner out.
       const candidates = await this.prisma.user.findMany({
-        where: { email: id, isActive: true },
+        where: { email: { equals: id, mode: 'insensitive' }, isActive: true },
         include,
         orderBy: { createdAt: 'asc' },
         take: 10,
@@ -247,7 +247,7 @@ export class AuthService {
     const tail = id.replace(/\D/g, '').slice(-10);
     const candidates = id.includes('@')
       ? await this.prisma.user.findMany({
-          where: { email: id, isActive: false },
+          where: { email: { equals: id, mode: 'insensitive' }, isActive: false },
           select: { passwordHash: true, phone: true, role: { select: { name: true } } },
           take: 10,
         })
@@ -294,15 +294,9 @@ export class AuthService {
         'Sign-up is closed on this server. Ask the restaurant owner to create your account.',
       );
     }
-    const email = normalizeEmail(dto.email);
-    const existing = await this.prisma.user.findFirst({
-      where: { email },
-    });
-    if (existing) {
-      throw new BadRequestException(
-        'An account with this email already exists',
-      );
-    }
+    // One email per account on the whole server, compared without regard to capital letters.
+    const email = normalizeEmail(dto.email) ?? dto.email;
+    await assertEmailFree(this.prisma, email);
 
     // Permissions are global, not per-tenant — upsert (idempotent) outside
     // the transaction below rather than re-creating them per restaurant.

@@ -3,7 +3,9 @@
 import { Trash2 } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { DepartmentsCard } from "@/components/settings/departments-card";
+import { ResetPasswordDialog } from "@/components/settings/reset-password-dialog";
 import { StaffAccessDialog } from "@/components/settings/staff-access-dialog";
+import { StaffPinDialog } from "@/components/settings/staff-pin-dialog";
 import { AddStaffDialog } from "@/components/settings/add-staff-dialog";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { Badge } from "@/components/ui/badge";
@@ -112,7 +114,7 @@ export default function StaffPage() {
                 <TableHead className="hidden md:table-cell">Department</TableHead>
                 <TableHead className="hidden lg:table-cell">Branches</TableHead>
                 <TableHead className="text-right">Active</TableHead>
-                <TableHead className="sm:w-64" />
+                <TableHead className="sm:w-96" />
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -155,8 +157,13 @@ export default function StaffPage() {
                     />
                   </TableCell>
                   <TableCell>
-                    {member.id !== currentUser?.user.id && (
+                    {(
                       <div className="flex items-center justify-end gap-1">
+                        {!isErased(member) && (
+                          <StaffPinDialog member={member} isSelf={member.id === currentUser?.user.id} />
+                        )}
+                        {member.id !== currentUser?.user.id && (
+                          <>
                         {!member.isActive && !isErased(member) && (
                           <Button
                             variant="outline"
@@ -168,6 +175,7 @@ export default function StaffPage() {
                             Reactivate
                           </Button>
                         )}
+                        {!isErased(member) && <ResetPasswordDialog member={member} />}
                         {canEditAccess && <StaffAccessDialog member={member} />}
                         <Button
                           variant="ghost"
@@ -187,6 +195,8 @@ export default function StaffPage() {
                         >
                           <Trash2 className="h-4 w-4" />
                         </Button>
+                          </>
+                        )}
                       </div>
                     )}
                   </TableCell>

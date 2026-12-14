@@ -13,6 +13,11 @@ import {
   BadRequestException,
   ForbiddenException,
 } from '@nestjs/common';
+import {
+  assertEmailFree,
+  assertPhoneFree,
+  normalizeEmail,
+} from '../../common/account-identity';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlatformAuditService } from './platform-audit.service';
 import type {
@@ -253,6 +258,12 @@ export class PlatformRestaurantsService {
     const allPermissions = await this.prisma.permission.findMany();
     const permissionByKey = new Map(allPermissions.map((p) => [p.key, p]));
 
+    // The owner's email and phone must not belong to any other account on the server.
+    const ownerEmail = normalizeEmail(dto.ownerEmail) ?? dto.ownerEmail;
+    const ownerPhone = dto.ownerPhone?.trim() || null;
+    await assertEmailFree(this.prisma, ownerEmail);
+    if (ownerPhone) await assertPhoneFree(this.prisma, ownerPhone);
+
     // Generate a secure temporary password (shown once, never stored in plain)
     const tempPassword = this.generateTempPassword();
     const passwordHash = await bcrypt.hash(tempPassword, 12);
@@ -292,8 +303,8 @@ export class PlatformRestaurantsService {
           restaurantId: restaurant.id,
           roleId: ownerRoleId,
           name: dto.ownerName,
-          email: dto.ownerEmail,
-          phone: dto.ownerPhone ?? null,
+          email: ownerEmail,
+          phone: ownerPhone,
           passwordHash,
           // The password above is a temporary one, shown once to the Super Admin.
           mustChangePassword: true,

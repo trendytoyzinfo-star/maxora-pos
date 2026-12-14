@@ -1,5 +1,6 @@
 "use client";
 
+import { PASSWORD_MIN_LENGTH, pinSchema } from "@maxora/types";
 import { useState } from "react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -32,6 +34,9 @@ export function AddStaffDialog() {
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
+  const [mustChange, setMustChange] = useState(true);
+  const [pin, setPin] = useState("");
+  const [pinConfirm, setPinConfirm] = useState("");
   const [roleId, setRoleId] = useState("");
   const [departmentId, setDepartmentId] = useState("");
   const { branches } = useBranch();
@@ -46,6 +51,9 @@ export function AddStaffDialog() {
     setEmail("");
     setPhone("");
     setPassword("");
+    setMustChange(true);
+    setPin("");
+    setPinConfirm("");
     setRoleId("");
     setDepartmentId("");
     setBranchIds([]);
@@ -65,12 +73,25 @@ export function AddStaffDialog() {
       toast.error("Select at least one branch");
       return;
     }
+    if (pin) {
+      const check = pinSchema.safeParse(pin);
+      if (!check.success) {
+        toast.error(check.error.issues[0]?.message ?? "Invalid PIN");
+        return;
+      }
+      if (pin !== pinConfirm) {
+        toast.error("The two PINs do not match");
+        return;
+      }
+    }
     createStaff.mutate(
       {
         name,
         email: email || undefined,
         phone: phone || undefined,
         password,
+        mustChangePassword: mustChange,
+        pin: pin || undefined,
         roleId,
         branchIds,
         departmentId: departmentId || undefined,
@@ -119,9 +140,42 @@ export function AddStaffDialog() {
               
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              minLength={8}
+              placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
+              minLength={PASSWORD_MIN_LENGTH}
               required
             />
+            <label className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+              <span>Ask them to choose a new password at first sign-in</span>
+              <Switch checked={mustChange} onCheckedChange={setMustChange} aria-label="Must change password at first sign-in" />
+            </label>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="s-pin">Login PIN (optional)</Label>
+            <div className="grid grid-cols-2 gap-4">
+              <PasswordInput
+                id="s-pin"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={8}
+                placeholder="4 to 8 digits"
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))}
+              />
+              <PasswordInput
+                id="s-pin-confirm"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={8}
+                placeholder="Type it again"
+                aria-label="Confirm PIN"
+                value={pinConfirm}
+                onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, ""))}
+              />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Lets them sign in quickly on the PIN tab of the login page. Not used for accounts with two-factor authentication.
+            </p>
           </div>
 
           <div className="flex flex-col gap-2">

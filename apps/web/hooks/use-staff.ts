@@ -5,12 +5,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 
 export interface StaffMember {
-  hasPin?: boolean;
   id: string;
   name: string;
   email: string | null;
   phone: string | null;
   isActive: boolean;
+  hasPin?: boolean;
+  twoFactorEnabled?: boolean;
   createdAt: string;
   roleId: string;
   role: { id: string; name: string; label: string };
@@ -66,6 +67,15 @@ export function useUpdateStaff() {
   return useMutation({
     mutationFn: ({ id, dto }: { id: string; dto: UpdateStaffDto }) =>
       api.patch<StaffMember>(`/users/${id}`, dto),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["staff"] }),
+  });
+}
+
+export function useSetStaffPin() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, pin, currentPassword }: { id: string; pin: string | null; currentPassword?: string }) =>
+      api.put<{ hasPin: boolean; pinLoginAvailable: boolean }>(`/users/${id}/pin`, { pin, currentPassword }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["staff"] }),
   });
 }

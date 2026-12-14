@@ -8,7 +8,6 @@ import {
 } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
 import type { SessionUser, UnifiedLoginDto } from '@maxora/types';
-import { normalizeEmail } from '@maxora/types';
 import { AuthService } from '../../auth/auth.service';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -58,8 +57,7 @@ export class UnifiedAuthService {
   ) {}
 
   async login(dto: UnifiedLoginDto, ip?: string, userAgent?: string): Promise<UnifiedLoginResult> {
-    const raw = dto.identifier.trim();
-    const id = raw.includes('@') ? normalizeEmail(raw) : raw;
+    const id = dto.identifier.trim();
     const key = id.toLowerCase();
     const lockedMs = await this.lockRemainingMs(key);
 
@@ -175,7 +173,7 @@ export class UnifiedAuthService {
     const tail = id.replace(/\D/g, '').slice(-10);
     const candidates: Array<{ id: string; phone?: string | null }> = id.includes('@')
       ? await this.prisma.user.findMany({
-          where: { email: id, isActive: true, pinHash: { not: null } },
+          where: { email: { equals: id, mode: 'insensitive' }, isActive: true, pinHash: { not: null } },
           select: { id: true },
           take: 10,
         })
