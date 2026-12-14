@@ -1,0 +1,46 @@
+# Maxora POS on Render FREE (TEST ONLY). Database = Neon (external, free).
+# Free limits: server sleeps after ~15 min idle; uploaded photos vanish on restart.
+services:
+  - type: web
+    name: maxora-api-test
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/backend/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: PORT
+        value: "4000"
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: PLATFORM_JWT_SECRET
+        generateValue: true
+      - key: PLATFORM_REQUIRE_2FA
+        value: "false"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ALLOW_PUBLIC_SIGNUP
+        value: "false"
+      - key: CORS_ORIGIN
+        value: https://maxora-app-test.onrender.com
+      - key: PUBLIC_BASE_URL
+        value: https://maxora-app-test.onrender.com
+      - key: UPLOADS_DIR
+        value: /data/uploads
+
+  - type: web
+    name: maxora-app-test
+    runtime: docker
+    plan: free
+    dockerfilePath: ./apps/web/Dockerfile
+    dockerContext: .
+    envVars:
+      - key: BACKEND_URL
+        value: https://maxora-api-test.onrender.com
+      - key: PORT
+        value: "3000"
+      - key: HOSTNAME
+        value: 0.0.0.0
