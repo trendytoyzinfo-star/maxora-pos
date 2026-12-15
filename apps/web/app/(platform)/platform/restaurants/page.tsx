@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { usePlatformCurrentUser } from "@/hooks/use-platform-auth";
+import { readJsonSafely } from "@/lib/safe-fetch";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -137,12 +138,25 @@ function AddRestaurantDialog({
           branchName: form.branchName.trim() || "Main Branch",
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message ?? "Failed to create restaurant");
+      // A gateway or crashed server answers with an HTML page, not JSON: never show a parse error for that.
+      const { ok, status, data: body } = await readJsonSafely<{
+        message?: string;
+        temporaryPassword?: string;
+        restaurantId?: string;
+        id?: string;
+      }>(res);
+      if (status >= 500 || (ok && !body)) {
+        throw new Error(
+          `The server did not answer properly (code ${status}). Check the restaurant list before trying again, then wait a minute and retry.`,
+        );
+      }
+      if (!ok || !body) throw new Error(body?.message ?? "Failed to create restaurant");
+      const data = body;
       setTempPassword(data.temporaryPassword ?? null);
       // Once password is shown, navigate on close
-      if (!data.temporaryPassword) {
-        onCreated(data.restaurantId ?? data.id);
+      const newId = data.restaurantId ?? data.id;
+      if (!data.temporaryPassword && newId) {
+        onCreated(newId);
       }
     } catch (err: any) {
       setError(err.message);
