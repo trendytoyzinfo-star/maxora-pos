@@ -247,15 +247,22 @@ export class PlatformRestaurantsService {
   // ---------------------------------------------------------------------------
 
   async create(dto: PlatformCreateRestaurantDto, actorId: string, ip?: string) {
-    // Idempotently ensure permissions exist (same as AuthService.register)
-    for (const permission of PERMISSIONS) {
-      await this.prisma.permission.upsert({
-        where: { key: permission.key },
-        update: {},
-        create: permission,
-      });
+    // Ensure permissions exist (same as AuthService.register). Only the missing ones are written: on a
+    // normal server all of them already exist, and one upsert per permission on every Create used to take
+    // many seconds over a slow database link, which is enough for the web proxy to give up at 30 seconds.
+    let allPermissions = await this.prisma.permission.findMany();
+    const knownKeys = new Set(allPermissions.map((p) => p.key));
+    const missingPermissions = PERMISSIONS.filter((p) => !knownKeys.has(p.key));
+    if (missingPermissions.length > 0) {
+      for (const permission of missingPermissions) {
+        await this.prisma.permission.upsert({
+          where: { key: permission.key },
+          update: {},
+          create: permission,
+        });
+      }
+      allPermissions = await this.prisma.permission.findMany();
     }
-    const allPermissions = await this.prisma.permission.findMany();
     const permissionByKey = new Map(allPermissions.map((p) => [p.key, p]));
 
     // The owner's email and phone must not belong to any other account on the server.
