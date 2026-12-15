@@ -1,4 +1,5 @@
 {
+  "id": "/",
   "name": "Maxora POS",
   "short_name": "Maxora POS",
   "description": "Offline-first restaurant management system — POS, tables, kitchen display, menu, inventory.",

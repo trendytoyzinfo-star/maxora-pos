@@ -31,6 +31,10 @@ const notoUrdu = Noto_Nastaliq_Urdu({ variable: "--font-urdu", subsets: ["arabic
 // The real choice is applied by I18nProvider.
 const EARLY_LANG_SCRIPT = `try{var l=localStorage.getItem("maxora-locale");if(l){document.documentElement.lang=l;if(l==="ar"||l==="ur")document.documentElement.dir="rtl"}}catch(e){}`;
 
+// Registers the app service worker (makes "Install app" appear). Production only, so
+// `next dev` is never affected. Failures are ignored on purpose.
+const SW_SCRIPT = `if("serviceWorker"in navigator&&location.hostname!=="localhost"){window.addEventListener("load",function(){navigator.serviceWorker.register("/sw.js",{scope:"/"}).catch(function(){})})}`;
+
 export const metadata: Metadata = {
   title: "Maxora POS",
   description: "Offline-first restaurant management system",
@@ -61,6 +65,7 @@ export default function RootLayout({
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: EARLY_LANG_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: SW_SCRIPT }} />
       </head>
       <body className="min-h-full flex flex-col">
         <AppProviders>{children}</AppProviders>
