@@ -314,7 +314,9 @@ export class PlatformRestaurantsService {
       await tx.userBranch.create({ data: { userId: owner.id, branchId: branch.id } });
 
       return { restaurant, owner };
-    });
+      // A slow database (a free hosting plan, a far-away server) can need more than Prisma's default 5 seconds
+      // for these ~30 writes; when it runs out the whole create fails with a 500 and nothing is saved.
+    }, { timeout: 30_000, maxWait: 10_000 });
 
     await this.audit.record({
       actorId,
