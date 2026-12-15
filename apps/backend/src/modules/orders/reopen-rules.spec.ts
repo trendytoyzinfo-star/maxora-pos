@@ -51,6 +51,7 @@ const ok: ReopenFacts = {
   salesDayStartMinutes: 180,
   refundCount: 0,
   gatewayPaidCount: 0,
+  closedSincePaid: false,
   hasFiscalRecord: false,
   paidReferralReward: false,
 };
@@ -63,6 +64,7 @@ describe('reopenBlockReason', () => {
     [{ status: 'OPEN' }, /Only a paid bill/],
     [{ billedAt: null }, /no payment time/],
     [{ now: at('2026-12-05T23:00:00Z') }, /trading day/],
+    [{ closedSincePaid: true }, /drawer was closed/],
     [{ refundCount: 1 }, /refund/i],
     [{ gatewayPaidCount: 1 }, /online/i],
     [{ hasFiscalRecord: true }, /VERI\*FACTU/],

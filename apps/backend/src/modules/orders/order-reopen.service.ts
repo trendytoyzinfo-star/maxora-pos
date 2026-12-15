@@ -213,8 +213,10 @@ export class OrderReopenService {
 
       // 5. A dine-in table that was freed when the bill was paid is occupied again.
       if (order.tableId) {
+        // Only a table that is free or being cleaned: never over a table that has been reserved, taken out of service
+        // or already seated with someone else.
         await tx.table.updateMany({
-          where: { id: order.tableId },
+          where: { id: order.tableId, status: { in: ['AVAILABLE', 'CLEANING'] } },
           data: { status: 'OCCUPIED', statusSince: now },
         });
       }
@@ -307,11 +309,25 @@ export class OrderReopenService {
       },
     });
     if (!order) throw new NotFoundException('Order not found');
-    const [gatewayPaidCount, fiscalRecords, rewards] = await Promise.all([
-      db.gatewayPayment.count({ where: { orderId, status: 'SUCCEEDED' } }),
-      db.verifactuRecord.count({ where: { orderId } }),
-      db.referral.count({ where: { qualifyingOrderId: orderId } }),
-    ]);
+    // NEEDS_REVIEW means the gateway took the money but the order could not be settled: that money is not ours to
+    // move by reopening either.
+    const paidAt = order.billedAt;
+    const [gatewayPaidCount, fiscalRecords, rewards, tillClosings, phoneClosings] =
+      await Promise.all([
+        db.gatewayPayment.count({
+          where: { orderId, status: { in: ['SUCCEEDED', 'NEEDS_REVIEW'] } },
+        }),
+        db.verifactuRecord.count({ where: { orderId } }),
+        db.referral.count({ where: { qualifyingOrderId: orderId } }),
+        // A drawer closed after the bill was paid already counted it. (By time, not by date, so a restaurant whose
+        // trading day crosses midnight is judged correctly.)
+        paidAt
+          ? db.cashClosing.count({ where: { branchId, createdAt: { gte: paidAt } } })
+          : Promise.resolve(0),
+        paidAt
+          ? db.phoneTillClosing.count({ where: { branchId, closedAt: { gte: paidAt } } })
+          : Promise.resolve(0),
+      ]);
     const r = order.branch.restaurant;
     return {
       order,
@@ -323,6 +339,7 @@ export class OrderReopenService {
         salesDayStartMinutes: r.salesDayStartMinutes,
         refundCount: order.refunds.length,
         gatewayPaidCount,
+        closedSincePaid: tillClosings + phoneClosings > 0,
         hasFiscalRecord: fiscalRecords > 0,
         paidReferralReward: rewards > 0,
       },

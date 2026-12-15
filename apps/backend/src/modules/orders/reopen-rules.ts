@@ -70,8 +70,10 @@ export interface ReopenFacts {
   timezone: string;
   salesDayStartMinutes: number;
   refundCount: number;
-  /** Online (gateway) payments that actually took money. */
+  /** Online (gateway) payments that took money, including ones that need a person to look at them. */
   gatewayPaidCount: number;
+  /** A cash drawer (till) was closed after this bill was paid, so the closed figures already include it. */
+  closedSincePaid: boolean;
   /** A VERI*FACTU fiscal invoice already exists for this sale. */
   hasFiscalRecord: boolean;
   /** This sale paid out a referral reward. */
@@ -84,6 +86,9 @@ export function reopenBlockReason(f: ReopenFacts): string | null {
   if (!f.billedAt) return 'This bill has no payment time, so it cannot be reopened';
   if (!isSameSalesDay(f.billedAt, f.now, f.timezone, f.salesDayStartMinutes)) {
     return 'The trading day of this bill is closed. Use Refund to correct it';
+  }
+  if (f.closedSincePaid) {
+    return 'The cash drawer was closed after this bill was paid, so its figures are final. Use Refund to correct it';
   }
   if (f.refundCount > 0) {
     return 'This bill already has a refund. Use Refund to correct it further';

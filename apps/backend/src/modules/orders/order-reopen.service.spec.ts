@@ -44,6 +44,8 @@ function setup(order = paidOrder()) {
     gatewayPayment: { count: jest.fn().mockResolvedValue(0) },
     verifactuRecord: { count: jest.fn().mockResolvedValue(0) },
     referral: { count: jest.fn().mockResolvedValue(0) },
+    cashClosing: { count: jest.fn().mockResolvedValue(0) },
+    phoneTillClosing: { count: jest.fn().mockResolvedValue(0) },
     user: { findFirst: jest.fn() },
     authLockout: {
       findUnique: jest.fn(async ({ where }: { where: { key: string } }) => {
@@ -83,6 +85,19 @@ describe('OrderReopenService approval', () => {
   it('refuses a bill with a refund on it', async () => {
     const { service } = setup(paidOrder({ refunds: [{ id: 'x' }] }));
     await expect(service.reopen('b1', 'o1', actor, dto({ approverId: 'm1', pin: '1234' }) as never)).rejects.toThrow(/refund/i);
+  });
+
+  it('refuses a bill once a drawer was closed after it was paid, before any PIN is looked at', async () => {
+    const { service, prisma } = setup();
+    prisma.cashClosing.count.mockResolvedValue(1);
+    await expect(service.reopen('b1', 'o1', actor, dto({ approverId: 'm1', pin: '1234' }) as never)).rejects.toThrow(/drawer was closed/);
+    expect(prisma.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('also counts a till closed from a phone', async () => {
+    const { service, prisma } = setup();
+    prisma.phoneTillClosing.count.mockResolvedValue(1);
+    await expect(service.reopen('b1', 'o1', actor, dto() as never)).rejects.toThrow(/drawer was closed/);
   });
 
   it('needs an approver and a PIN from someone without the permission', async () => {
