@@ -8,12 +8,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { LOCALES, LOCALE_LABELS, useI18n, type Locale } from "@/lib/i18n/context";
+import { SELECTABLE_LOCALES, LOCALE_LABELS, useI18n, type Locale } from "@/lib/i18n/context";
 
-/** Small reusable language picker — used in the staff sidebar and on the
- * guest-facing QR ordering page. Swapping the locale only changes strings
- * already wired up to t(); everything else stays in English until it's
- * translated too (see lib/i18n/context.tsx). */
+/** Small reusable language picker — used on the login page, in the staff
+ * sidebar and on the guest-facing QR ordering page. Swapping the locale only
+ * changes strings already wired up to t(); everything else stays in English
+ * until it's translated too (see lib/i18n/context.tsx). Each language is shown
+ * in its own script. */
 export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
   const { locale, setLocale, t } = useI18n();
 
@@ -24,11 +25,11 @@ export function LanguageSwitcher({ compact = false }: { compact?: boolean }) {
         className={compact ? "h-8 w-auto gap-1.5 px-2 text-xs" : undefined}
       >
         {compact && <Languages className="h-3.5 w-3.5" />}
-        <SelectValue>{compact ? locale.toUpperCase() : LOCALE_LABELS[locale]}</SelectValue>
+        <SelectValue>{LOCALE_LABELS[locale]}</SelectValue>
       </SelectTrigger>
       <SelectContent>
-        {LOCALES.map((code) => (
-          <SelectItem key={code} value={code}>
+        {SELECTABLE_LOCALES.map((code) => (
+          <SelectItem key={code} value={code} lang={code}>
             {LOCALE_LABELS[code]}
           </SelectItem>
         ))}

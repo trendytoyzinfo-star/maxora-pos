@@ -14,53 +14,10 @@ import { useUnifiedLogin, useVerifyPlatformMfa } from "@/hooks/use-unified-login
 import { useDemoInfo } from "@/hooks/use-demo";
 import { ApiError } from "@/lib/api";
 import { SERVER_ERROR_MESSAGE } from "@/lib/safe-fetch";
+import { useI18n } from "@/lib/i18n/context";
+import { LanguageSwitcher } from "@/components/layout/language-switcher";
 
-type Locale = "en" | "hi";
 type Mode = "password" | "pin";
-
-// Local copy only for this page: the app-wide i18n covers en/es/fr, this page offers English / हिन्दी.
-const T: Record<Locale, Record<string, string>> = {
-  en: {
-    subtitle: "Sign in to continue",
-    identifier: "Email or phone number",
-    identifierPh: "you@example.com or phone number",
-    password: "Password",
-    passwordPh: "Your password",
-    pin: "PIN",
-    pinPh: "Your PIN",
-    code: "Verification code",
-    codePh: "6-digit code or recovery code",
-    codeHelp: "Open your authenticator app, or use one of your recovery codes.",
-    signIn: "Sign in",
-    signingIn: "Signing in…",
-    verify: "Verify",
-    verifying: "Verifying…",
-    demo: "Try the live demo (no password)",
-    required: "Please fill in all fields.",
-    locked: "Too many wrong attempts. Try again in {n} minutes.",
-    tooMany: "Too many requests. Please wait a minute and try again.",
-  },
-  hi: {
-    subtitle: "जारी रखने के लिए साइन इन करें",
-    identifier: "ईमेल या फ़ोन नंबर",
-    identifierPh: "you@example.com या फ़ोन नंबर",
-    password: "पासवर्ड",
-    passwordPh: "आपका पासवर्ड",
-    pin: "पिन",
-    pinPh: "आपका पिन",
-    code: "सत्यापन कोड",
-    codePh: "6 अंकों का कोड या रिकवरी कोड",
-    codeHelp: "अपना ऑथेंटिकेटर ऐप खोलें, या रिकवरी कोड में से एक का उपयोग करें।",
-    signIn: "साइन इन करें",
-    signingIn: "साइन इन हो रहा है…",
-    verify: "सत्यापित करें",
-    verifying: "सत्यापित हो रहा है…",
-    demo: "लाइव डेमो आज़माएँ (बिना पासवर्ड)",
-    required: "कृपया सभी फ़ील्ड भरें।",
-    locked: "बहुत ज़्यादा गलत कोशिशें। {n} मिनट बाद फिर कोशिश करें।",
-    tooMany: "बहुत ज़्यादा अनुरोध। एक मिनट रुककर फिर कोशिश करें।",
-  },
-};
 
 export default function LoginPage() {
   const router = useRouter();
@@ -69,7 +26,7 @@ export default function LoginPage() {
   const { data: demo } = useDemoInfo();
   const prefersReducedMotion = useReducedMotion();
 
-  const [locale, setLocale] = useState<Locale>("en");
+  const { t: tr } = useI18n();
   const [mode, setMode] = useState<Mode>("password");
   const [identifier, setIdentifier] = useState("");
   const [secret, setSecret] = useState("");
@@ -81,7 +38,27 @@ export default function LoginPage() {
   // Inline under the form (a toast vanishes before it can be read).
   const [error, setError] = useState<string | null>(null);
 
-  const t = T[locale];
+  const t = {
+    subtitle: tr("login.subtitle"),
+    identifier: tr("login.identifier"),
+    identifierPh: tr("login.identifierPh"),
+    password: tr("login.password"),
+    passwordPh: tr("login.passwordPh"),
+    pin: tr("login.pin"),
+    pinPh: tr("login.pinPh"),
+    code: tr("login.code"),
+    codePh: tr("login.codePh"),
+    codeHelp: tr("login.codeHelp"),
+    signIn: tr("login.signIn"),
+    signingIn: tr("login.signingIn"),
+    verify: tr("login.verify"),
+    verifying: tr("login.verifying"),
+    demo: tr("login.demo"),
+    required: tr("login.required"),
+    locked: tr("login.locked"),
+    tooMany: tr("login.tooMany"),
+    method: tr("login.method"),
+  };
   const pending = login.isPending || verifyMfa.isPending;
   const showCode = needsCode || mfaToken !== null;
 
@@ -185,14 +162,7 @@ export default function LoginPage() {
           <h1 className="sr-only">Maxora POS</h1>
           <div className="flex w-full items-center justify-between">
             <p className="text-sm text-muted-foreground">{t.subtitle}</p>
-            <button
-              type="button"
-              onClick={() => setLocale(locale === "en" ? "hi" : "en")}
-              className="rounded px-1 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={locale === "en" ? "हिन्दी में बदलें" : "Switch to English"}
-            >
-              {locale === "en" ? "हिन्दी" : "English"}
-            </button>
+            <LanguageSwitcher compact />
           </div>
         </div>
 
@@ -205,6 +175,7 @@ export default function LoginPage() {
                   id="identifier"
                   type="text"
                   autoComplete="username"
+                  dir="ltr"
                   inputMode="email"
                   autoCapitalize="none"
                   autoCorrect="off"
@@ -223,7 +194,7 @@ export default function LoginPage() {
                   <Label htmlFor="secret">{mode === "pin" ? t.pin : t.password}</Label>
                   <div
                     role="group"
-                    aria-label="Sign-in method"
+                    aria-label={t.method}
                     className="inline-flex rounded-md border border-border p-0.5 text-xs"
                   >
                     {(["password", "pin"] as const).map((m) => (
