@@ -1,0 +1,32 @@
+{
+  "name": "maxora-pos-desktop",
+  "version": "1.0.0",
+  "description": "Maxora POS desktop app",
+  "main": "main.js",
+  "author": "Maxora",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.maxora.pos",
+    "productName": "Maxora POS",
+    "files": ["main.js", "app-config.json", "package.json"],
+    "directories": { "output": "dist", "buildResources": "build" },
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "artifactName": "Maxora-POS-Setup.${ext}"
+    }
+  }
+}
