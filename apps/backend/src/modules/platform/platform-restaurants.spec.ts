@@ -13,7 +13,7 @@
  * 7. Controller structural import check
  */
 
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { PlatformRestaurantsService } from './platform-restaurants.service';
 import { PlatformAuditService } from './platform-audit.service';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -77,6 +77,9 @@ function makePrisma(opts: {
       phone: null, restaurantId: 'rest-1', branchId: 'branch-1',
     }),
     updateMany: jest.fn().mockResolvedValue({ count: 2 }),
+    // create() checks that the owner's email and phone are free before it writes anything.
+    findFirst: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
   };
   const sharedUserRole = { create: jest.fn().mockResolvedValue({}) };
   const sharedRolePermission = { createMany: jest.fn().mockResolvedValue({}) };
@@ -295,6 +298,22 @@ describe('PlatformRestaurantsService.create', () => {
 
     const afterStr = JSON.stringify(capturedAfter ?? {});
     expect(afterStr).not.toMatch(/password/i);
+  });
+
+  it('refuses an owner email that already belongs to an account, and creates nothing', async () => {
+    const { svc, prisma, audit } = makeSvc({ queryRows: staffRolesRow });
+    (prisma.user.findFirst as jest.Mock).mockResolvedValueOnce({ id: 'existing-user' });
+
+    await expect(
+      svc.create(
+        { restaurantName: 'Dup Bistro', ownerName: 'Dina', ownerEmail: 'Taken@Example.com', branchName: 'Main' },
+        'actor-1',
+        '1.2.3.4',
+      ),
+    ).rejects.toThrow(ConflictException);
+
+    expect(prisma.restaurant.create).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
   });
 });
 
