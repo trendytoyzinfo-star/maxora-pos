@@ -56,14 +56,19 @@ jobs:
           node make-config.mjs
           npx cap add android
           npx cap sync android
+      - name: Install ImageMagick
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick
       - name: Set app icon
         working-directory: android-app
         run: |
+          if command -v magick >/dev/null 2>&1; then IM=magick; else IM=convert; fi
           RES=android/app/src/main/res
           rm -rf $RES/mipmap-anydpi-v26
           for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
             d=${pair%%:*}; s=${pair##*:}
-            convert ../apps/web/public/icons/icon-512.png -resize ${s}x${s} $RES/mipmap-$d/ic_launcher.png
+            $IM ../apps/web/public/icons/icon-512.png -resize ${s}x${s} $RES/mipmap-$d/ic_launcher.png
             cp $RES/mipmap-$d/ic_launcher.png $RES/mipmap-$d/ic_launcher_round.png
             rm -f $RES/mipmap-$d/ic_launcher_foreground.png
           done
