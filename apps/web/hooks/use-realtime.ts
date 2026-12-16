@@ -22,7 +22,7 @@ export function useRealtime(branchId: string | null) {
   useEffect(() => {
     if (!branchId) return;
 
-    const socket = io(resolveWsUrl(), { query: { branchId }, withCredentials: true, reconnectionDelayMax: 30_000 });
+    const socket = io(resolveWsUrl(), { query: { branchId }, withCredentials: true, reconnectionDelayMax: 30_000, transports: ["websocket"] });
     let wasDown = false;
 
     socket.on("connect", () => {

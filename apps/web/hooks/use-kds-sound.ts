@@ -30,7 +30,7 @@ export function useKdsSound(branchId: string | null) {
   useEffect(() => {
     if (!branchId) return;
 
-    const socket = io(resolveWsUrl(), { query: { branchId }, withCredentials: true });
+    const socket = io(resolveWsUrl(), { query: { branchId }, withCredentials: true, transports: ["websocket"] });
     const chime = () => {
       if (!mutedRef.current) playNotificationFeedback();
     };

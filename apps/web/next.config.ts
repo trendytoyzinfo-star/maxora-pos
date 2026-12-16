@@ -1,11 +1,7 @@
 import type { NextConfig } from "next";
 
-// Browser only ever talks to ONE origin (this Next.js server) — API calls
-// are proxied server-side to the backend. Same reasoning as nodedr-pos:
-// this keeps the session cookie first-party, avoiding the cross-origin
-// cookie fragility that broke that app's very first version. NOTE: Next
-// bakes the rewrite destination at build time, so in Docker this must come
-// from a build ARG, not a runtime env var (see nodedr-pos memory).
+// In Vercel services mode, root-level routes send /api and /socket.io straight
+// to the backend. Keep these rewrites for local Next.js/Docker deployments.
 const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:4001";
 
 // Baseline response headers for every page. A Content-Security-Policy is
@@ -59,6 +55,8 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
+    if (process.env.VERCEL === "1") return [];
+
     return [
       { source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` },
       // Realtime push (socket.io) goes through the same origin too: in
