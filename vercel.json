@@ -4,11 +4,13 @@
     "backend": {
       "root": "apps/backend",
       "framework": "nestjs",
+      "installCommand": "pnpm install --frozen-lockfile --filter @maxora/backend...",
       "buildCommand": "pnpm --filter @maxora/types build && pnpm --filter @maxora/backend exec prisma generate && pnpm --filter @maxora/backend build"
     },
     "web": {
       "root": "apps/web",
       "framework": "nextjs",
+      "installCommand": "pnpm install --frozen-lockfile --filter web...",
       "buildCommand": "pnpm --filter @maxora/types build && pnpm --filter web build"
     }
   },
