@@ -15,7 +15,9 @@ import { ReasonDialog } from "@/components/orders/reason-dialog";
 import { ReopenBillDialog } from "@/components/orders/reopen-bill-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useAcceptOrder, useOrder, useRejectOrder } from "@/hooks/use-orders";
+import { usePrintKot } from "@/hooks/use-print";
 import { formatCurrency } from "@/lib/format";
+import { openReceiptPrint } from "@/lib/print";
 import { cn } from "@/lib/utils";
 
 const CANCEL_SOURCE_LABEL = {
@@ -39,6 +41,7 @@ export function OrderDetailDialog({
   const { data: order, isLoading } = useOrder(branchId, open ? orderId : null);
   const accept = useAcceptOrder(branchId);
   const reject = useRejectOrder(branchId);
+  const printKot = usePrintKot(branchId);
   const { note, clear: clearNote, toast } = useNoteToast();
   const canCancelRole = useCanCancelOrders();
   const { data: me } = useCurrentUser();
@@ -65,6 +68,21 @@ export function OrderDetailDialog({
         `Hi, this is regarding your order #${order?.orderNumber}.`,
       )}`
     : null;
+  const reprintBill = async () => {
+    if (!order || !branchId) return;
+    const printed = await openReceiptPrint(order.id, branchId);
+    if (printed) toast.success("Bill sent to the printer");
+    else toast.error("Could not print the bill");
+  };
+  const reprintKot = async () => {
+    if (!order) return;
+    try {
+      await printKot.mutateAsync({ orderId: order.id, reprint: true });
+      toast.success("KOT reprinted and marked REPRINT");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not reprint the KOT");
+    }
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -203,6 +221,14 @@ export function OrderDetailDialog({
                   This bill is paid. To correct it later, issue a refund from the Dashboard. On the same trading day you
                   can also reopen it, which needs a manager&apos;s approval.
                 </p>
+                <div className="flex gap-2">
+                  <Button type="button" variant="outline" className="flex-1" disabled={!branchId} onClick={() => void reprintBill()}>
+                    Reprint bill
+                  </Button>
+                  <Button type="button" variant="outline" className="flex-1" disabled={printKot.isPending} onClick={() => void reprintKot()}>
+                    Reprint KOT
+                  </Button>
+                </div>
                 {canEditRole && (
                   <Button variant="outline" onClick={() => setReopenOpen(true)}>
                     Reopen bill

@@ -41,52 +41,56 @@ export function billQueryString(adj: BillQuery = {}): string {
 }
 
 /** In the phone app: fetch the page and hand it to Android's print dialog (Save as PDF or any printer). */
-function printPageOnDevice(url: string, name: string) {
-  void fetch(url, { credentials: "include" })
-    .then((r) => {
-      if (!r.ok) throw new Error(`Could not load the ${name.toLowerCase()} (${r.status})`);
-      return r.text();
-    })
-    .then((html) => printHtmlOnDevice(html, name))
-    .catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Could not open the print dialog"));
+async function printPageOnDevice(url: string, name: string): Promise<boolean> {
+  try {
+    const response = await fetch(url, { credentials: "include" });
+    if (!response.ok) throw new Error(`Could not load the ${name.toLowerCase()} (${response.status})`);
+    await printHtmlOnDevice(await response.text(), name);
+    return true;
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : "Could not open the print dialog");
+    return false;
+  }
+}
+
+function printInFrame(url: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const frame = getPrintFrame();
+    frame.onload = () => {
+      const win = frame.contentWindow;
+      if (!win) {
+        resolve(false);
+        return;
+      }
+      try {
+        win.focus();
+        win.print();
+        resolve(true);
+      } catch {
+        try {
+          win.postMessage("print", "*");
+          resolve(true);
+        } catch {
+          resolve(false);
+        }
+      }
+    };
+    frame.onerror = () => resolve(false);
+    frame.src = url;
+  });
 }
 
 /** Browser print of the bill (open order) or receipt (paid order). Read-only. */
-export function openReceiptPrint(orderId: string, branchId: string, adj: BillQuery = {}) {
+export function openReceiptPrint(orderId: string, branchId: string, adj: BillQuery = {}): Promise<boolean> {
   if (canPrintOnDevice()) {
-    printPageOnDevice(`/api/v1/orders/${orderId}/receipt?branchId=${branchId}${billQueryString(adj)}`, "Bill");
-    return;
+    return printPageOnDevice(`/api/v1/orders/${orderId}/receipt?branchId=${branchId}${billQueryString(adj)}`, "Bill");
   }
-  const frame = getPrintFrame();
-  frame.onload = () => {
-    const win = frame.contentWindow;
-    if (!win) return;
-    try {
-      win.focus();
-      win.print();
-    } catch {
-      win.postMessage("print", "*");
-    }
-  };
-  // Force a reload even if printing the same order twice in a row.
-  frame.src = `/api/v1/orders/${orderId}/receipt?branchId=${branchId}${billQueryString(adj)}&t=${Date.now()}`;
+  return printInFrame(`/api/v1/orders/${orderId}/receipt?branchId=${branchId}${billQueryString(adj)}&t=${Date.now()}`);
 }
 
-export function openKotPrint(orderId: string, branchId: string) {
+export function openKotPrint(orderId: string, branchId: string): Promise<boolean> {
   if (canPrintOnDevice()) {
-    printPageOnDevice(`/api/v1/orders/${orderId}/kot?branchId=${branchId}`, "Kitchen ticket");
-    return;
+    return printPageOnDevice(`/api/v1/orders/${orderId}/kot?branchId=${branchId}`, "Kitchen ticket");
   }
-  const frame = getPrintFrame();
-  frame.onload = () => {
-    const win = frame.contentWindow;
-    if (!win) return;
-    try {
-      win.focus();
-      win.print();
-    } catch {
-      win.postMessage("print", "*");
-    }
-  };
-  frame.src = `/api/v1/orders/${orderId}/kot?branchId=${branchId}&t=${Date.now()}`;
+  return printInFrame(`/api/v1/orders/${orderId}/kot?branchId=${branchId}&t=${Date.now()}`);
 }

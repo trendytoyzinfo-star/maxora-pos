@@ -1,6 +1,6 @@
 "use client";
 
-import { Minus, Plus, ShoppingCart, Trash2 } from "lucide-react";
+import { Minus, Plus, Printer, ShoppingCart, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -13,7 +13,10 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { CartLine } from "@/components/pos/cart-line";
 import { SavedAddressPicker } from "@/components/pos/saved-address-picker";
+import { DiscountDialog, type DiscountOfferState } from "@/components/pos/discount-dialog";
 import type { RestaurantTable } from "@/hooks/use-tables";
+import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
+import { useDisplaySettings } from "@/hooks/use-settings";
 import { formatCurrency } from "@/lib/format";
 import { subtotalOf } from "@/lib/pricing-preview";
 
@@ -47,6 +50,8 @@ export function CartPanel({
   scheduledFor,
   onScheduledForChange,
   branchId = null,
+  offers,
+  onOffersChange,
 }: {
   lines: CartLine[];
   orderType: PosOrderType;
@@ -73,8 +78,13 @@ export function CartPanel({
   onScheduledForChange: (v: string) => void;
   /** Used to look up a returning customer's saved addresses by phone. */
   branchId?: string | null;
+  offers: DiscountOfferState;
+  onOffersChange: (update: (current: DiscountOfferState) => DiscountOfferState) => void;
 }) {
   const subtotal = subtotalOf(lines.map((l) => l.unitPrice * l.quantity));
+  const { data: me } = useCurrentUser();
+  const { data: settings } = useDisplaySettings(branchId);
+  const canDiscount = hasPermission(me?.user, "discounts.apply");
   const deliveryReady =
     orderType !== "DELIVERY" ||
     (delivery.address.trim().length >= 5 && delivery.pincode.trim().length >= 3 && delivery.phone.trim().length >= 6);
@@ -247,6 +257,16 @@ export function CartPanel({
       </div>
 
       <div className="flex flex-col gap-3 border-t border-border pt-4">
+        <DiscountDialog
+          offers={offers}
+          onOffersChange={onOffersChange}
+          branchId={branchId}
+          customer={null}
+          billTotalNow={subtotal}
+          canDiscount={canDiscount}
+          locked={false}
+          requireDiscountReason={settings?.restaurant.requireDiscountReason ?? false}
+        />
         <div className="flex items-center justify-between text-sm">
           <span className="text-muted-foreground">Subtotal (incl. tax)</span>
           <span className="font-semibold tabular-nums text-foreground">
@@ -260,6 +280,10 @@ export function CartPanel({
               ? "Add to order & send to kitchen"
               : "Send to kitchen"}
         </Button>
+        <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+          <Printer className="h-3.5 w-3.5" aria-hidden />
+          The kitchen ticket (KOT) prints automatically
+        </p>
         {onViewExistingOrder && existingOrderNumber && (
           <Button type="button" variant="outline" className="h-11 w-full" onClick={onViewExistingOrder}>
             View bill #{existingOrderNumber} &amp; take payment

@@ -12,8 +12,8 @@ import { QueryError } from "@/components/ui/query-error";
 import { OnlinePayment } from "@/components/pos/online-payment";
 import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import { CustomerPicker } from "@/components/pos/customer-picker";
+import { DiscountDialog, type DiscountOfferState } from "@/components/pos/discount-dialog";
 import type { Customer } from "@/hooks/use-customers";
-import { lookupGiftCard } from "@/hooks/use-gift-cards";
 import { CancelOrderDialog, useCanCancelOrders } from "@/components/orders/cancel-order-dialog";
 import { EditBillDialog } from "@/components/orders/edit-bill-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
@@ -25,18 +25,16 @@ import {
   type CheckoutResult,
   type CreatedOrder,
 } from "@/hooks/use-orders";
-import { usePrintKot, usePrintOrderUsb, type PrintJobResult } from "@/hooks/use-print";
+import { usePrintOrderUsb } from "@/hooks/use-print";
 import { useDisplaySettings } from "@/hooks/use-settings";
-import { api, ApiError } from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import { discountSummary, parseMoney, planPayment } from "@/lib/bill";
 import { formatCurrency } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { publishDisplay } from "@/lib/customer-display";
 import { playPaymentReceived } from "@/lib/celebrate";
 import { buildUpiUri } from "@/lib/upi";
 import { QRCodeSVG } from "qrcode.react";
-import { canPrintOnDevice } from "@/lib/device-print";
-import { openKotPrint, openReceiptPrint } from "@/lib/print";
+import { openReceiptPrint } from "@/lib/print";
 import { round2 } from "@/lib/pricing-preview";
 
 const METHODS: PaymentMethodDto[] = ["CASH", "CARD", "UPI", "OTHER"];
@@ -62,12 +60,22 @@ function useDebounced<T>(value: T, ms = 300): T {
 export function CheckoutPanel({
   order: orderSnapshot,
   branchId,
+  orderType,
+  kotPrintStatus = null,
+  offers,
+  onOffersChange,
   initialCustomer = null,
+  onAddMore,
   onDone,
 }: {
   order: CreatedOrder;
   branchId: string | null;
+  orderType: string;
+  kotPrintStatus?: "printed" | "failed" | null;
+  offers: DiscountOfferState;
+  onOffersChange: (update: (current: DiscountOfferState) => DiscountOfferState) => void;
   initialCustomer?: Customer | null;
+  onAddMore: () => void;
   onDone: () => void;
 }) {
   // The order passed in is a snapshot from when it was sent; the live copy
@@ -85,20 +93,10 @@ export function CheckoutPanel({
     : orderSnapshot;
   const [method, setMethod] = useState<PaymentMethodDto>("CASH");
   const [amountText, setAmountText] = useState("");
-  // The cashier enters either a percentage or a fixed cash amount; the server
-  // prices both the same way (and enforces the cap and the reason rule).
-  const [discountMode, setDiscountMode] = useState<"PERCENT" | "FLAT">("PERCENT");
-  const [discountValue, setDiscountValue] = useState("0");
-  const [discountReason, setDiscountReason] = useState("");
   const [tipAmount, setTipAmount] = useState("0");
-  const [pointsToRedeem, setPointsToRedeem] = useState("0");
-  const [giftCardCode, setGiftCardCode] = useState("");
-  const [giftCardBalance, setGiftCardBalance] = useState<number | null>(null);
-  const [checkingGiftCard, setCheckingGiftCard] = useState(false);
   const [splitCount, setSplitCount] = useState("1");
   const [customer, setCustomer] = useState<Customer | null>(initialCustomer);
-  const [couponInput, setCouponInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [paymentOpen, setPaymentOpen] = useState(false);
   const checkout = useCheckoutOrder(branchId);
   const { note, clear: clearNote, toast } = useNoteToast();
   const canCancelRole = useCanCancelOrders();
@@ -107,50 +105,23 @@ export function CheckoutPanel({
   const canDiscount = hasPermission(me?.user, "discounts.apply");
   const [cancelOpen, setCancelOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const phone = canPrintOnDevice();
   const printUsb = usePrintOrderUsb(branchId);
-  const printKot = usePrintKot(branchId);
-  const onPrinted = (r: PrintJobResult) =>
-    r.unsupportedChars?.length
-      ? toast.warning(`Sent, but ${r.unsupportedChars.join(" ")} cannot be printed by this printer's code page. Use browser print for the full text.`)
-      : toast.success("Sent to the thermal printer");
-  // First print sends only tickets not yet printed. If they already went out
-  // (e.g. a double tap or retry) the server refuses to print a duplicate and we
-  // offer an explicit, REPRINT-stamped copy instead.
-  const printKotNow = (reprint: boolean) =>
-    printKot.mutate(
-      { orderId: order.id, reprint },
-      {
-        onSuccess: (r) => {
-          onPrinted(r);
-          if (reprint) toast.success("Reprint sent — marked REPRINT on paper");
-        },
-        onError: (err) => {
-          if (err instanceof ApiError && err.code === "ALREADY_PRINTED") {
-            toast.info("The kitchen ticket was already printed", {
-              action: { label: "Print a REPRINT", onClick: () => printKotNow(true) },
-            });
-            return;
-          }
-          toast.error(err instanceof Error ? err.message : "Could not print to the kitchen printer");
-        },
-      },
-    );
   const [completed, setCompleted] = useState<CheckoutResult | null>(null);
+  const [billPrinted, setBillPrinted] = useState(false);
   const { data: settings } = useDisplaySettings(branchId);
 
   // What the guest has typed in, as numbers. Once a payment has been taken the
   // server locks the figures, so these stop mattering (and are not sent).
   const adjustments = useMemo(
     () => ({
-      ...(discountMode === "PERCENT"
-        ? { discountPercent: Math.min(Number(discountValue) || 0, 100) }
-        : { discountFlat: Number(discountValue) || 0 }),
+      ...(offers.discountMode === "PERCENT"
+        ? { discountPercent: Math.min(Number(offers.discountValue) || 0, 100) }
+        : { discountFlat: Number(offers.discountValue) || 0 }),
       tipAmount: Number(tipAmount) || 0,
-      loyaltyPointsToRedeem: Math.max(0, Math.floor(Number(pointsToRedeem) || 0)),
-      couponCode: appliedCoupon || undefined,
+      loyaltyPointsToRedeem: Math.max(0, Math.floor(Number(offers.pointsToRedeem) || 0)),
+      couponCode: offers.appliedCoupon || undefined,
     }),
-    [discountMode, discountValue, tipAmount, pointsToRedeem, appliedCoupon],
+    [offers.discountMode, offers.discountValue, offers.pointsToRedeem, offers.appliedCoupon, tipAmount],
   );
   const settled = useDebounced(adjustments);
   // Once any payment is on the bill the server fixes its figures and refuses
@@ -169,42 +140,12 @@ export function CheckoutPanel({
   const locked = (bill?.locked ?? false) || hasPayments;
   const repricing = adjustments !== settled;
 
-  // A coupon is checked when applied, so the bill above only ever sees a valid
-  // code (or none) and never drops the happy-hour discount on an error.
-  const applyCoupon = async () => {
-    const code = couponInput.trim();
-    if (!code) return setAppliedCoupon("");
-    try {
-      // Validate this code on its own before adopting it.
-      await api.post(`/orders/${order.id}/bill-preview?branchId=${branchId}`, { couponCode: code });
-      setAppliedCoupon(code);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Could not apply coupon");
-    }
-  };
-
   const balance = bill?.balanceDue ?? 0;
-  const giftCardApplied = giftCardBalance !== null ? round2(Math.min(giftCardBalance, balance)) : 0;
+  const giftCardApplied = offers.giftCardBalance !== null ? round2(Math.min(offers.giftCardBalance, balance)) : 0;
   const remainingDue = round2(balance - giftCardApplied);
   const entered = parseMoney(amountText);
   const plan = planPayment({ remaining: remainingDue, entered, method });
   const split = Math.max(1, Math.floor(Number(splitCount) || 1));
-
-  const checkGiftCard = async () => {
-    if (!giftCardCode) return;
-    setCheckingGiftCard(true);
-    try {
-      const card = await lookupGiftCard(branchId, giftCardCode);
-      if (!card) {
-        toast.error("No gift card found with that code");
-        setGiftCardBalance(null);
-        return;
-      }
-      setGiftCardBalance(Number(card.balance));
-    } finally {
-      setCheckingGiftCard(false);
-    }
-  };
 
   // What the QR asks the guest to pay: the amount being recorded now.
   const upiAmount = plan.valid ? plan.applied : remainingDue;
@@ -233,6 +174,7 @@ export function CheckoutPanel({
   // One id per distinct attempt: a retry after a dropped connection (same
   // payload) reuses it, so the server records the payment once.
   const attempt = useRef<{ key: string; id: string } | null>(null);
+  const billPrintStarted = useRef(false);
   const requestIdFor = (payload: unknown) => {
     const key = JSON.stringify(payload);
     if (attempt.current?.key !== key) {
@@ -256,10 +198,10 @@ export function CheckoutPanel({
     const dto = {
       customerId: customer?.id,
       ...(locked ? {} : settled),
-      ...(!locked && Number(discountValue) > 0 && discountReason.trim()
-        ? { discountReason: discountReason.trim() }
+      ...(!locked && Number(offers.discountValue) > 0 && offers.discountReason.trim()
+        ? { discountReason: offers.discountReason.trim() }
         : {}),
-      giftCardCode: giftCardBalance !== null ? giftCardCode : undefined,
+      giftCardCode: offers.giftCardBalance !== null ? offers.giftCardCode : undefined,
       payments,
       allowPartial: plan.partial || undefined,
     };
@@ -271,6 +213,7 @@ export function CheckoutPanel({
           setAmountText("");
           if (result.settlement.fullyPaid) {
             setCompleted(result);
+            void printCompletedBill(result);
             publishDisplay({ kind: "paid", total: Number(result.totalAmount), method });
             playPaymentReceived(formatCurrency(result.totalAmount));
             toast.success("Payment recorded");
@@ -286,63 +229,47 @@ export function CheckoutPanel({
     );
   };
 
-  const printBill = () => branchId && openReceiptPrint(order.id, branchId, locked ? {} : settled);
-  const printBillThermal = () =>
-    printUsb.mutate(
-      { orderId: order.id, adjustments: locked ? {} : settled },
-      {
-        onSuccess: onPrinted,
-        onError: (err) =>
-          toast.error(err instanceof Error ? err.message : "Could not print to the thermal printer"),
-      },
-    );
+  const printReceipt = (orderId: string) =>
+    branchId ? openReceiptPrint(orderId, branchId) : Promise.resolve(false);
+  const printBill = async (paidOrder: CheckoutResult) => printReceipt(paidOrder.id);
+  const printBillThermal = async (paidOrder: CheckoutResult) => {
+    try {
+      await printUsb.mutateAsync({
+        orderId: paidOrder.id,
+        drawer: paidOrder.payments?.some((payment) => payment.method === "CASH"),
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const printCompletedBill = async (paidOrder: CheckoutResult) => {
+    if (!paidOrder.settlement.fullyPaid || billPrintStarted.current) return;
+    billPrintStarted.current = true;
+    const printed = (await printBillThermal(paidOrder)) || (await printBill(paidOrder));
+    setBillPrinted(printed);
+    if (!printed) {
+      toast.error("Payment recorded, but the bill could not be printed. Reprint from Orders.");
+    }
+  };
 
   if (completed) {
-    const { settlement } = completed;
+    const paymentMethods = completed.payments?.map((payment) => payment.method).join(", ") || method;
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
         <StatusNote note={note} onClear={clearNote} className="w-full text-left" />
         <CheckCircle2 className="h-10 w-10 text-success" />
-        <p className="text-lg font-semibold text-foreground">
-          Order #{order.orderNumber} paid
+        <p className="text-lg font-semibold text-foreground">Payment recorded</p>
+        <p className="text-sm text-muted-foreground">
+          Order #{order.orderNumber} · {formatCurrency(completed.totalAmount)} · {paymentMethods}
         </p>
-        <p className="text-2xl font-semibold tabular-nums text-foreground">
-          {formatCurrency(completed.totalAmount)}
-        </p>
-        {settlement.changeDue > 0 && (
-          <p className="rounded-lg bg-success/10 px-4 py-2 text-lg font-semibold tabular-nums text-success">
-            Change due {formatCurrency(settlement.changeDue)}
-          </p>
+        {billPrinted && (
+          <span className="rounded-full bg-success/10 px-3 py-1 text-xs font-medium text-success">
+            Bill sent to the printer
+          </span>
         )}
-        {Number(completed.loyaltyDiscountAmount) > 0 && (
-          <p className="text-xs text-muted-foreground">
-            {completed.loyaltyPointsRedeemed} points redeemed
-          </p>
-        )}
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <Button
-            variant="outline"
-            className="h-11"
-            onClick={() => branchId && openReceiptPrint(completed.id, branchId)}
-          >
-            {phone ? "Print / Save PDF" : "Print receipt (browser)"}
-          </Button>
-          <Button
-            variant="outline"
-            className="h-11"
-            disabled={printUsb.isPending}
-            onClick={() =>
-              printUsb.mutate({ orderId: completed.id, drawer: completed.payments?.some((p) => p.method === "CASH") }, {
-                onSuccess: onPrinted,
-                onError: (err) =>
-                  toast.error(err instanceof Error ? err.message : "Could not print to the thermal printer"),
-              })
-            }
-          >
-            {printUsb.isPending ? "Printing…" : phone ? "Bluetooth receipt" : "Thermal receipt"}
-          </Button>
-          <Button className="h-11" onClick={onDone}>New order</Button>
-        </div>
+        <Button className="mt-4 h-11" onClick={onDone}>New order</Button>
+        <p className="text-xs text-muted-foreground">Need another copy? Reprint from Orders.</p>
       </div>
     );
   }
@@ -402,48 +329,65 @@ export function CheckoutPanel({
         <EditBillDialog branchId={branchId} orderId={order.id} open={editOpen} onOpenChange={setEditOpen} />
       </div>
 
-      <div>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-sm text-muted-foreground">Order #{order.orderNumber} sent to kitchen</p>
-            {kitchen && (
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-foreground">
-                <ChefHat className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                {KITCHEN_LABEL[kitchen]}
+      {!paymentOpen ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+          <div className={`rounded-lg px-3 py-2 text-sm font-medium ${kotPrintStatus === "failed" ? "bg-warning/10 text-warning" : "bg-success/10 text-success"}`}>
+            {kotPrintStatus === "printed"
+              ? "Sent to kitchen. KOT printed."
+              : kotPrintStatus === "failed"
+                ? "Sent to kitchen, but the KOT could not be printed."
+                : "Order is already with the kitchen."}
+          </div>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-lg font-semibold text-foreground">Order #{order.orderNumber}</p>
+              <p className="text-sm text-muted-foreground">
+                {orderType === "DINE_IN" ? "Dine-in" : orderType === "DELIVERY" ? "Delivery" : "Takeaway"}
               </p>
+            </div>
+            {kitchen && (
+              <span className="shrink-0 rounded-full bg-secondary px-3 py-1 text-xs font-medium text-foreground">
+                {KITCHEN_LABEL[kitchen]}
+              </span>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            onClick={() => branchId && openKotPrint(order.id, branchId)}
-          >
-            <Printer className="h-4 w-4" />
-            {phone ? "KOT / PDF" : "KOT (browser)"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="shrink-0"
-            disabled={printKot.isPending}
-            onClick={() => printKotNow(false)}
-          >
-            <Printer className="h-4 w-4" />
-            {printKot.isPending ? "Printing…" : phone ? "KOT (Bluetooth)" : "KOT (thermal)"}
-          </Button>
-          </div>
-        </div>
-        {!locked && (
-          <p className="mt-2 rounded-lg bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
-            No need to pay right now — use the buttons at the top to go back, and bill this one later from here or the Tables page.
-          </p>
-        )}
-      </div>
 
+          <div className="rounded-xl border border-border p-4">
+            <ul className="flex flex-col gap-3">
+              {(live?.items ?? []).map((item) => (
+                <li key={item.id} className="flex justify-between gap-3 text-sm">
+                  <span className="min-w-0 text-foreground">
+                    <span className="font-medium">{item.quantity} × </span>
+                    {item.nameSnapshot}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-foreground">
+                    {formatCurrency(Number(item.lineTotal))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex justify-between border-t border-border pt-3 font-semibold">
+              <span>Total</span>
+              <span className="tabular-nums">{formatCurrency(order.totalAmount)}</span>
+            </div>
+          </div>
+
+          <Button className="h-12 w-full text-base" onClick={() => setPaymentOpen(true)}>
+            Take payment
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Button type="button" variant="outline" className="h-11" onClick={onAddMore}>Add more items</Button>
+            <Button type="button" variant="outline" className="h-11" onClick={onDone}>New order</Button>
+          </div>
+          <p className="text-center text-xs text-muted-foreground">
+            Pay now or later, from here or from the Tables page.
+          </p>
+        </div>
+      ) : (
+      <>
+      <Button type="button" variant="ghost" size="sm" onClick={() => setPaymentOpen(false)}>
+          ← Order summary
+      </Button>
       {paidSoFar.length > 0 && (
         <div className="rounded-xl border border-border px-3 py-2">
           <p className="text-xs font-medium text-muted-foreground">Payments so far</p>
@@ -463,71 +407,7 @@ export function CheckoutPanel({
 
       <CustomerPicker branchId={branchId} customer={customer} onSelect={setCustomer} />
 
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <Label htmlFor="discount">Discount</Label>
-            <div role="group" aria-label="Discount type" className="flex overflow-hidden rounded-lg border border-border text-xs">
-              {(["PERCENT", "FLAT"] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  aria-pressed={discountMode === m}
-                  disabled={locked || !canDiscount}
-                  onClick={() => {
-                    setDiscountMode(m);
-                    setDiscountValue("0");
-                  }}
-                  className={cn(
-                    "min-h-8 px-2.5 font-medium transition-colors disabled:opacity-50",
-                    discountMode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary",
-                  )}
-                >
-                  {m === "PERCENT" ? "%" : "₹ Cash"}
-                </button>
-              ))}
-            </div>
-          </div>
-          <Input
-            id="discount"
-            type="number"
-            min="0"
-            max={discountMode === "PERCENT" ? 100 : undefined}
-            inputMode="decimal"
-            className="h-11"
-            value={discountValue}
-            disabled={locked || !canDiscount}
-            onChange={(e) => setDiscountValue(e.target.value)}
-          />
-          {canDiscount && !locked && (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Discount presets">
-              {(discountMode === "PERCENT" ? [5, 10, 15, 20] : [10, 20, 50, 100]).map((v) => (
-                <button
-                  key={v}
-                  type="button"
-                  onClick={() => setDiscountValue(String(v))}
-                  className="min-h-8 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary"
-                >
-                  {discountMode === "PERCENT" ? `${v}%` : `₹${v}`}
-                </button>
-              ))}
-            </div>
-          )}
-          {!canDiscount && (
-            <p className="text-[11px] text-muted-foreground">Your role cannot apply discounts.</p>
-          )}
-          {canDiscount && !locked && Number(discountValue) > 0 && (
-            <Input
-              aria-label="Discount reason"
-              placeholder="Reason for discount"
-              maxLength={200}
-              className="h-9 text-sm"
-              value={discountReason}
-              onChange={(e) => setDiscountReason(e.target.value)}
-            />
-          )}
-        </div>
-        <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2">
           <Label htmlFor="tip">Tip</Label>
           <Input
             id="tip"
@@ -538,90 +418,7 @@ export function CheckoutPanel({
             disabled={locked}
             onChange={(e) => setTipAmount(e.target.value)}
           />
-        </div>
       </div>
-
-      {customer && customer.loyaltyPoints > 0 && !locked && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="points">Redeem loyalty points</Label>
-            <button
-              type="button"
-              className="text-xs font-medium text-primary hover:underline"
-              onClick={() =>
-                setPointsToRedeem(String(Math.min(customer.loyaltyPoints, Math.floor(bill?.totalDue ?? 0))))
-              }
-            >
-              Max ({customer.loyaltyPoints} available)
-            </button>
-          </div>
-          <Input
-            id="points"
-            type="number"
-            min="0"
-            max={customer.loyaltyPoints}
-            className="h-11"
-            value={pointsToRedeem}
-            onChange={(e) => setPointsToRedeem(e.target.value)}
-          />
-        </div>
-      )}
-
-      {canDiscount && !locked && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="coupon">Coupon code (optional)</Label>
-          <div className="flex gap-2">
-            <Input
-              id="coupon"
-              className="h-11"
-              value={couponInput}
-              onChange={(e) => setCouponInput(e.target.value)}
-              placeholder="e.g. SAVE10"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11"
-              disabled={!couponInput.trim() && !appliedCoupon}
-              onClick={applyCoupon}
-            >
-              Apply
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {!locked && (
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="gift-card">Gift card code (optional)</Label>
-          <div className="flex gap-2">
-            <Input
-              id="gift-card"
-              className="h-11"
-              value={giftCardCode}
-              onChange={(e) => {
-                setGiftCardCode(e.target.value);
-                setGiftCardBalance(null);
-              }}
-              placeholder="e.g. 8A7B629E8EEA"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              className="h-11"
-              disabled={!giftCardCode || checkingGiftCard}
-              onClick={checkGiftCard}
-            >
-              {checkingGiftCard ? "…" : "Check"}
-            </Button>
-          </div>
-          {giftCardBalance !== null && (
-            <p className="text-xs text-success">
-              Balance {formatCurrency(giftCardBalance)} — applying {formatCurrency(giftCardApplied)}
-            </p>
-          )}
-        </div>
-      )}
 
       {billQuery.isError && !bill ? (
         <QueryError
@@ -634,6 +431,20 @@ export function CheckoutPanel({
         <>
           {remainingDue > 0 && (
             <div className="flex flex-col gap-2">
+              <DiscountDialog
+                paymentPanel
+                offers={offers}
+                onOffersChange={onOffersChange}
+                branchId={branchId}
+                orderId={order.id}
+                customer={customer}
+                billTotalNow={bill?.subtotal ?? Number(order.subtotal)}
+                discountAmount={bill?.discountAmount}
+                loyaltyDiscountAmount={bill?.loyaltyDiscountAmount ?? 0}
+                canDiscount={canDiscount}
+                locked={locked}
+                requireDiscountReason={settings?.restaurant.requireDiscountReason ?? false}
+              />
               <Label>Payment method</Label>
               <PaymentMethodButtons methods={METHODS} value={method} onChange={setMethod} />
             </div>
@@ -718,32 +529,6 @@ export function CheckoutPanel({
 
       <div className="mt-auto flex flex-col gap-3 border-t border-border pt-4">
         <BillSummary bill={bill} giftCardApplied={giftCardApplied} pending={repricing || billQuery.isFetching} />
-
-        <div className="grid grid-cols-2 gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11"
-            disabled={!bill}
-            onClick={printBill}
-            title="Prints the bill for the guest. Nothing is charged and the table stays open."
-          >
-            <Printer className="h-4 w-4" />
-            {phone ? "Print / Save PDF" : "Print bill"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11"
-            disabled={!bill || printUsb.isPending}
-            onClick={printBillThermal}
-            title="Prints the bill on the thermal printer. Nothing is charged and the cash drawer stays shut."
-          >
-            <Printer className="h-4 w-4" />
-            {printUsb.isPending ? "Printing…" : phone ? "Print bill (Bluetooth)" : "Print bill (thermal)"}
-          </Button>
-        </div>
-
       </div>
 
       {/* Pinned to the bottom of the scrolling panel on phones, so billing is always one tap away. */}
@@ -763,7 +548,12 @@ export function CheckoutPanel({
                   ? `Complete payment · ${formatCurrency(bill.totalDue)}`
                   : "Complete payment"}
         </Button>
+        <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+          <Printer className="h-3.5 w-3.5" aria-hidden />
+          The bill prints automatically when payment is complete
+        </p>
       </div>
+      </>)}
     </div>
   );
 }
