@@ -124,7 +124,12 @@ export class ReportsService {
     switch (key) {
       case 'sales-daily': {
         const orders = await this.prisma.order.findMany({
-          where: { branchId, status: 'PAID', billedAt: range },
+          where: {
+            branchId,
+            status: 'PAID',
+            isComplimentary: false,
+            billedAt: range,
+          },
           select: {
             billedAt: true,
             totalAmount: true,
@@ -182,7 +187,12 @@ export class ReportsService {
           this.prisma.orderItem.groupBy({
             by: ['menuItemId', 'nameSnapshot'],
             where: {
-              order: { branchId, status: 'PAID', billedAt: range },
+              order: {
+                branchId,
+                status: 'PAID',
+                isComplimentary: false,
+                billedAt: range,
+              },
               status: { not: 'CANCELLED' },
             },
             _sum: { quantity: true, lineTotal: true },
@@ -222,7 +232,12 @@ export class ReportsService {
       case 'sales-by-category': {
         const lines = await this.prisma.orderItem.findMany({
           where: {
-            order: { branchId, status: 'PAID', billedAt: range },
+            order: {
+              branchId,
+              status: 'PAID',
+              isComplimentary: false,
+              billedAt: range,
+            },
             status: { not: 'CANCELLED' },
           },
           select: {
@@ -248,20 +263,42 @@ export class ReportsService {
       }
 
       case 'payment-methods': {
-        const g = await this.prisma.payment.groupBy({
-          by: ['method'],
-          where: { createdAt: range, order: { branchId, status: 'PAID' } },
-          _count: { _all: true },
-          _sum: { amount: true },
-        });
-        return out(
-          ['Method', 'Payments', 'Amount'],
-          g.map((r) => [
-            r.method,
-            r._count._all,
-            round2(Number(r._sum.amount ?? 0)),
-          ]),
-        );
+        const [g, comp] = await Promise.all([
+          this.prisma.payment.groupBy({
+            by: ['method'],
+            where: {
+              createdAt: range,
+              order: { branchId, status: 'PAID', isComplimentary: false },
+            },
+            _count: { _all: true },
+            _sum: { amount: true },
+          }),
+          this.prisma.order.aggregate({
+            where: {
+              branchId,
+              status: 'PAID',
+              isComplimentary: true,
+              billedAt: range,
+            },
+            _count: { _all: true },
+            _sum: { complimentaryValue: true },
+          }),
+        ]);
+        const rows: CsvValue[][] = g.map((r) => [
+          r.method,
+          r._count._all,
+          round2(Number(r._sum.amount ?? 0)),
+        ]);
+        const compCount = comp._count._all;
+        const compValue = round2(Number(comp._sum.complimentaryValue ?? 0));
+        if (compCount > 0) {
+          rows.push([
+            `Complimentary given: ${compCount} ${compCount === 1 ? 'bill' : 'bills'}, Rs ${compValue.toFixed(2)} (not revenue)`,
+            compCount,
+            compValue,
+          ]);
+        }
+        return out(['Method', 'Payments', 'Amount'], rows);
       }
 
       case 'discounts': {
@@ -316,7 +353,12 @@ export class ReportsService {
 
       case 'peak-hours': {
         const orders = await this.prisma.order.findMany({
-          where: { branchId, status: 'PAID', billedAt: range },
+          where: {
+            branchId,
+            status: 'PAID',
+            isComplimentary: false,
+            billedAt: range,
+          },
           select: { createdAt: true, totalAmount: true },
         });
         const cell = new Map<string, { n: number; sales: number }>();
@@ -364,7 +406,12 @@ export class ReportsService {
           this.prisma.orderItem.groupBy({
             by: ['menuItemId'],
             where: {
-              order: { branchId, status: 'PAID', billedAt: range },
+              order: {
+                branchId,
+                status: 'PAID',
+                isComplimentary: false,
+                billedAt: range,
+              },
               status: { not: 'CANCELLED' },
             },
             _sum: { quantity: true },
@@ -414,6 +461,7 @@ export class ReportsService {
           where: {
             branchId,
             status: 'PAID',
+            isComplimentary: false,
             billedAt: range,
             customerId: { not: null },
           },
@@ -491,7 +539,12 @@ export class ReportsService {
       case 'staff-sales': {
         const g = await this.prisma.order.groupBy({
           by: ['createdById'],
-          where: { branchId, status: 'PAID', billedAt: range },
+          where: {
+            branchId,
+            status: 'PAID',
+            isComplimentary: false,
+            billedAt: range,
+          },
           _count: { _all: true },
           _sum: { totalAmount: true, tipAmount: true },
         });

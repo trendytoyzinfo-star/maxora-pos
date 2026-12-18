@@ -404,6 +404,7 @@ model User {
 
   staffApiKeys              StaffApiKey[]
   integrationApiKeysCreated IntegrationApiKey[] @relation("IntegrationApiKeyCreatedBy")
+  complimentaryOrders       Order[]             @relation("OrderComplimentaryApprovedBy")
 
   @@unique([restaurantId, email])
   @@index([restaurantId])
@@ -1743,6 +1744,15 @@ model Order {
   couponCode    String?
   promotionName String?
 
+  // POS order-to-bill & complimentary tracking
+  sentToKitchenAt           DateTime?
+  isComplimentary           Boolean   @default(false)
+  complimentaryReason       String?
+  complimentaryNote         String?
+  complimentaryApprovedById String?
+  complimentaryApprovedBy   User?     @relation("OrderComplimentaryApprovedBy", fields: [complimentaryApprovedById], references: [id], onDelete: SetNull)
+  complimentaryValue        Decimal?  @db.Decimal(12, 2)
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   billedAt  DateTime?
@@ -1758,6 +1768,7 @@ model Order {
   @@unique([branchId, externalSource, externalOrderId])
   @@index([branchId, status])
   @@index([branchId, deliveryStatus])
+  @@index([branchId, isComplimentary, billedAt])
   @@index([integrationKeyId])
   @@map("orders")
 }

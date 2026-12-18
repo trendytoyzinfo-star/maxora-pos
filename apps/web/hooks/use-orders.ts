@@ -3,6 +3,8 @@
 import type {
   AddOrderItemsDto,
   CheckoutDto,
+  ComplimentaryApproverDto,
+  ComplimentaryOrderDto,
   CreateOrderDto,
   KotStatusDto,
   RefundDto,
@@ -26,7 +28,11 @@ export interface CreatedOrder {
   totalAmount: string;
   deliveryFee?: string;
   status: string;
-  payments?: { method: string; amount: string; tendered?: string | null; changeGiven?: string | null }[];
+  isComplimentary?: boolean;
+  complimentaryReason?: string | null;
+  complimentaryValue?: string | null;
+  sentToKitchenAt?: string | null;
+  payments?: { method: string; amount: string; tendered?: string | null; changeGiven?: string | null; reference?: string | null }[];
 }
 
 /** What a checkout call answers with: the order plus where its settlement stands. */
@@ -112,6 +118,11 @@ export interface OpenOrder {
   orderNumber: string;
   type: string;
   tableId: string | null;
+  table?: { id: string; name: string | null; number: string | number } | null;
+  guestName?: string | null;
+  heldForPayment?: boolean;
+  sentToKitchenAt?: string | null;
+  createdAt?: string;
   subtotal: string;
   taxAmount: string;
   discountAmount: string;
@@ -121,6 +132,9 @@ export interface OpenOrder {
   totalAmount: string;
   status: string;
   customer: Customer | null;
+  items?: { id: string; nameSnapshot: string; quantity: number; lineTotal: string }[];
+  payments?: { id: string; method: string; amount: string }[];
+  kots?: { id: string; status: string }[];
 }
 
 export type OrderChannel = "STAFF" | "ONLINE";
@@ -178,12 +192,19 @@ export interface OrderDetail {
   loyaltyPointsRedeemed: number;
   loyaltyDiscountAmount: string;
   deliveryFee?: string;
+  isComplimentary?: boolean;
+  complimentaryReason?: string | null;
+  complimentaryNote?: string | null;
+  complimentaryValue?: string | null;
+  complimentaryApprovedBy?: { id: string; name: string } | null;
+  sentToKitchenAt?: string | null;
   payments: {
     id: string;
     method: string;
     amount: string;
     tendered: string | null;
     changeGiven: string | null;
+    reference?: string | null;
     createdAt: string;
   }[];
 }
@@ -205,6 +226,9 @@ export interface ManagedOrder {
   acceptance: AcceptanceStatus;
   payIntent?: "CASH" | "ONLINE" | null;
   heldForPayment?: boolean;
+  isComplimentary?: boolean;
+  complimentaryReason?: string | null;
+  complimentaryValue?: string | null;
   guestName: string | null;
   deliveryAddress?: string | null;
   deliveryPincode?: string | null;
@@ -409,5 +433,34 @@ export function useReleaseOrder(branchId: string | null) {
   return useMutation({
     mutationFn: (orderId: string) => api.post<{ released: boolean }>(`/orders/${orderId}/release?branchId=${branchId}`),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["orders"] }); void qc.invalidateQueries({ queryKey: ["managed-orders"] }); },
+  });
+}
+
+export function useSendToKitchen(branchId: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      api.post<{ order: CreatedOrder; sentItemsCount: number; newKotIds: string[] }>(
+        `/orders/${orderId}/send-to-kitchen?branchId=${branchId}`,
+      ),
+    onSuccess: () => invalidateBillViews(queryClient, branchId),
+  });
+}
+
+export function useComplimentaryApprovers(branchId: string | null, enabled: boolean) {
+  return useQuery({
+    queryKey: ["orders", "complimentary-approvers", branchId],
+    queryFn: () => api.get<ComplimentaryApproverDto[]>(`/orders/complimentary-approvers?branchId=${branchId}`),
+    enabled: enabled && !!branchId,
+    staleTime: 0,
+  });
+}
+
+export function useMarkComplimentary(branchId: string | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ orderId, dto }: { orderId: string; dto: ComplimentaryOrderDto }) =>
+      api.post<CheckoutResult>(`/orders/${orderId}/complimentary?branchId=${branchId}`, dto),
+    onSuccess: () => invalidateBillViews(queryClient, branchId),
   });
 }

@@ -280,6 +280,11 @@ function OrderRow({
           {!rejected && order.status === "CANCELLED" && (
             <Badge variant="secondary" className="font-normal">Cancelled</Badge>
           )}
+          {order.isComplimentary && (
+            <Badge variant="outline" className="border-primary/50 font-normal text-primary">
+              Complimentary
+            </Badge>
+          )}
         </div>
         <span className="truncate text-xs text-muted-foreground">{summary}</span>
         {order.type === "DELIVERY" && order.deliveryAddress && (

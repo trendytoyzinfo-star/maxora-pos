@@ -14,12 +14,17 @@ import {
   type BillPreviewDto,
   type CartItemDto,
   type CheckoutDto,
+  type ComplimentaryOrderDto,
   type CreateOrderDto,
   type RefundDto,
   type SessionUser,
   type UpdateOrderDto,
   type UpdateOrderItemDto,
 } from '@maxora/types';
+import {
+  listBranchManagerApprovers,
+  verifyBranchManagerPin,
+} from './pin-approval';
 import { AuditService } from '../../audit/audit.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { GiftCardsService } from '../gift-cards/gift-cards.service';
@@ -77,8 +82,22 @@ export class OrdersService {
 
   async listOpen(branchId: string, tableId?: string) {
     return this.prisma.order.findMany({
-      where: { branchId, status: 'OPEN', ...(tableId ? { tableId } : {}) },
-      include: { table: true, items: true, customer: true },
+      where: {
+        branchId,
+        status: { in: ['OPEN', 'BILLED'] },
+        acceptance: { notIn: ['PENDING', 'REJECTED'] },
+        ...(tableId ? { tableId } : {}),
+      },
+      include: {
+        table: true,
+        items: true,
+        customer: true,
+        payments: { select: { id: true, method: true, amount: true } },
+        kots: {
+          where: { status: { notIn: ['CANCELLED', 'REJECTED'] } },
+          select: { id: true, status: true },
+        },
+      },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -92,6 +111,7 @@ export class OrdersService {
         items: { include: { modifiers: true, menuItem: true } },
         kots: { include: { items: true, station: true } },
         payments: true,
+        complimentaryApprovedBy: { select: { id: true, name: true } },
       },
     });
     if (!order) throw new NotFoundException('Order not found');
@@ -121,8 +141,13 @@ export class OrdersService {
         table: true,
         customer: true,
         items: { include: { modifiers: true } },
+        kots: {
+          where: { status: { notIn: ['CANCELLED', 'REJECTED'] } },
+          include: { items: true },
+        },
         payments: true,
         branch: { include: { restaurant: true } },
+        complimentaryApprovedBy: { select: { id: true, name: true } },
       },
     });
     if (!order) throw new NotFoundException('Order not found');
@@ -190,6 +215,7 @@ export class OrdersService {
       /** Table self-ordering: how the guest will pay, and whether the kitchen waits for an online payment. */
       payIntent?: 'CASH' | 'ONLINE';
       heldForPayment?: boolean;
+      sendToKitchen?: boolean;
     } = {},
   ) {
     const channel = options.channel ?? 'STAFF';
@@ -364,6 +390,15 @@ export class OrdersService {
       }
     }
 
+    const shouldSendToKitchen =
+      dto.sendToKitchen !== false && options.sendToKitchen !== false;
+    const willSendKots =
+      acceptance !== 'PENDING' &&
+      !options.heldForPayment &&
+      !this.isDeferred(scheduledFor) &&
+      !options.historical &&
+      shouldSendToKitchen;
+
     const order = await this.prisma.$transaction(async (tx) => {
       // The number is chosen inside the transaction under a per-branch, per-day lock. Choosing it before (read the latest,
       // add one) let simultaneous orders pick the same number, and all but one were refused with a conflict.
@@ -377,6 +412,7 @@ export class OrdersService {
           acceptance,
           payIntent: options.payIntent ?? null,
           heldForPayment: options.heldForPayment ?? false,
+          sentToKitchenAt: willSendKots ? new Date() : null,
           tableId: dto.tableId,
           guestCount: dto.guestCount,
           customerId: dto.customerId,
@@ -446,12 +482,7 @@ export class OrdersService {
       // (acceptOrder() generates the tickets then).
       // A scheduled order also waits: releaseDueScheduledOrders() sends it to
       // the kitchen shortly before its time.
-      if (
-        acceptance !== 'PENDING' &&
-        !options.heldForPayment &&
-        !this.isDeferred(scheduledFor) &&
-        !options.historical
-      ) {
+      if (willSendKots) {
         await this.generateKots(tx, created.id, branchId, created.items);
       }
 
@@ -486,7 +517,7 @@ export class OrdersService {
           entity: 'Order',
           entityId: full.id,
         });
-      } else if (!options.heldForPayment) {
+      } else if (willSendKots) {
         await this.notifications.notifyByPermission(branchId, 'kds.manage', {
           type: 'order.new',
           title: channel === 'ONLINE' ? 'New online order' : 'New order',
@@ -521,7 +552,11 @@ export class OrdersService {
     branchId: string,
     orderId: string,
     items: CartItemDto[],
-    options: { enforceModifierLimits?: boolean; websiteOnly?: boolean } = {},
+    options: {
+      enforceModifierLimits?: boolean;
+      websiteOnly?: boolean;
+      sendToKitchen?: boolean;
+    } = {},
   ) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, branchId },
@@ -607,24 +642,130 @@ export class OrdersService {
       );
       const totals = computeOrderTotals(allLines);
 
+      const willSendKots =
+        !order.heldForPayment && options.sendToKitchen !== false;
       const result = await tx.order.update({
         where: { id: orderId },
         data: {
           subtotal: totals.subtotal,
           taxAmount: totals.taxAmount,
           totalAmount: totals.subtotal,
+          ...(willSendKots && !order.sentToKitchenAt
+            ? { sentToKitchenAt: new Date() }
+            : {}),
         },
       });
 
-      // An order still waiting for its online payment sends nothing to the kitchen, including extra rounds.
-      if (!order.heldForPayment)
+      // An order still waiting for its online payment (or waiting on the bill
+      // screen via sendToKitchen=false) sends nothing to the kitchen yet.
+      if (willSendKots) {
         await this.generateKots(tx, orderId, branchId, newItems);
+      }
 
       return result;
     });
 
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
     return this.getOrder(branchId, updated.id);
+  }
+
+  /**
+   * Sends any items on an open order that do not yet have an active kitchen
+   * ticket, marks the order as sent to kitchen (pending payment), and returns
+   * the updated order plus the newly created KOT ids.
+   */
+  async sendToKitchen(branchId: string, orderId: string, userId: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, branchId },
+      include: {
+        items: {
+          include: {
+            kotItems: {
+              include: { kot: { select: { status: true } } },
+            },
+          },
+        },
+        table: true,
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'OPEN') {
+      throw new BadRequestException('Order is not open');
+    }
+    if (order.acceptance === 'PENDING') {
+      throw new ConflictException(
+        'Accept this order before sending it to the kitchen',
+      );
+    }
+
+    const unsentItems = order.items.filter(
+      (item) =>
+        !item.kotItems.some(
+          (ki) => ki.kot.status !== 'CANCELLED' && ki.kot.status !== 'REJECTED',
+        ),
+    );
+
+    const newKotIds = await this.prisma.$transaction(async (tx) => {
+      const createdIds: string[] = [];
+      if (unsentItems.length > 0) {
+        const before = await tx.kot.findMany({
+          where: { orderId },
+          select: { id: true },
+        });
+        const beforeSet = new Set(before.map((k) => k.id));
+        await this.generateKots(tx, orderId, branchId, unsentItems);
+        const after = await tx.kot.findMany({
+          where: { orderId },
+          select: { id: true },
+        });
+        for (const k of after) {
+          if (!beforeSet.has(k.id)) createdIds.push(k.id);
+        }
+      }
+      await tx.order.update({
+        where: { id: orderId },
+        data: { sentToKitchenAt: order.sentToKitchenAt ?? new Date() },
+      });
+      return createdIds;
+    });
+
+    this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
+    if (newKotIds.length > 0) {
+      this.realtime.emitToBranch(branchId, 'kot.updated', { orderId });
+      try {
+        await this.notifications.notifyByPermission(branchId, 'kds.manage', {
+          type: 'order.new',
+          title: 'New order',
+          body: order.table
+            ? `Order ${order.orderNumber} — Table ${order.table.number}`
+            : `Order ${order.orderNumber} (${order.type})`,
+          entity: 'Order',
+          entityId: orderId,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Failed to send kitchen notification for order ${orderId}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+
+    await this.audit.record({
+      userId,
+      action: 'order.sent_to_kitchen',
+      entity: 'Order',
+      entityId: orderId,
+      metadata: {
+        orderNumber: order.orderNumber,
+        sentItemsCount: unsentItems.length,
+        newKotIds,
+      },
+    });
+
+    return {
+      order: await this.getOrder(branchId, orderId),
+      sentItemsCount: unsentItems.length,
+      newKotIds,
+    };
   }
 
   // Realistic floor rule: once the kitchen has actually started cooking (or
@@ -1905,9 +2046,27 @@ export class OrdersService {
         paidNow: settlement.paidNow,
         balanceAfter: settlement.balanceAfter,
         changeDue: settlement.changeDue,
+        alreadyPaid: dto.alreadyPaid === true,
         methods: settlement.payments.map((p) => `${p.method}:${p.amount}`),
       },
     });
+    if (dto.alreadyPaid) {
+      await this.audit.record({
+        userId,
+        action: 'order.already_paid_marked',
+        entity: 'Order',
+        entityId: orderId,
+        metadata: {
+          orderNumber: updated.orderNumber,
+          amount: settlement.paidNow,
+          methods: settlement.payments.map((p) => ({
+            method: p.method,
+            amount: p.amount,
+            reference: p.reference ?? 'Already received',
+          })),
+        },
+      });
+    }
 
     this.realtime.emitToBranch(branchId, 'order.updated', {
       id: updated.id,
@@ -1975,6 +2134,145 @@ export class OrdersService {
         fullyPaid: updated.status === 'PAID',
       },
     };
+  }
+
+  getComplimentaryApprovers(restaurantId: string, branchId: string) {
+    return listBranchManagerApprovers(this.prisma, restaurantId, branchId);
+  }
+
+  async markComplimentary(
+    branchId: string,
+    orderId: string,
+    actor: SessionUser,
+    dto: ComplimentaryOrderDto,
+  ) {
+    const order = await this.prisma.order.findFirst({
+      where: { id: orderId, branchId },
+      include: { items: true, customer: true, payments: true },
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (order.status !== 'OPEN') {
+      throw new BadRequestException('Order is not open');
+    }
+    if (order.acceptance === 'PENDING') {
+      throw new ConflictException(
+        'This order has not been accepted yet - accept it first',
+      );
+    }
+    if (order.payments.length > 0) {
+      throw new BadRequestException(
+        'Cannot mark a bill complimentary after a payment has been taken',
+      );
+    }
+
+    const { bill } = await this.resolveBill(
+      branchId,
+      order,
+      dto,
+      order.customerId,
+    );
+    const originalValue = bill.totalDue;
+
+    const approver = await verifyBranchManagerPin(this.prisma, this.audit, {
+      restaurantId: actor.restaurantId,
+      branchId,
+      actorId: actor.id,
+      approverId: dto.approverId,
+      pin: dto.pin,
+      entity: 'Order',
+      entityId: orderId,
+      failAuditAction: 'order.complimentary_pin_failed',
+    });
+
+    let stockSkipped: { menuItemId: string; name: string; reason: string }[] =
+      [];
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const deduction = await this.inventory.deductForOrder(
+          tx,
+          branchId,
+          actor.id,
+          orderId,
+          order.items.map((item) => ({
+            menuItemId: item.menuItemId,
+            quantity: item.quantity,
+          })),
+        );
+        stockSkipped = deduction.skipped;
+
+        await this.releaseTableIfIdle(tx, order.tableId, orderId);
+
+        await tx.order.update({
+          where: { id: orderId, status: 'OPEN' },
+          data: {
+            status: 'PAID',
+            billedAt: new Date(),
+            isComplimentary: true,
+            complimentaryReason: dto.reason,
+            complimentaryNote: dto.note.trim(),
+            complimentaryApprovedById: approver.id,
+            complimentaryValue: originalValue,
+            subtotal: 0,
+            taxAmount: 0,
+            discountAmount: 0,
+            discountType: null,
+            discountValue: null,
+            discountReason: null,
+            loyaltyPointsRedeemed: 0,
+            loyaltyDiscountAmount: 0,
+            tipAmount: 0,
+            totalAmount: 0,
+          },
+        });
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === 'P2025'
+      ) {
+        throw new ConflictException(
+          'This order was already closed by another request.',
+        );
+      }
+      throw err;
+    }
+
+    if (stockSkipped.length > 0) {
+      await this.audit.record({
+        userId: actor.id,
+        action: 'inventory.deduction_skipped',
+        entity: 'Order',
+        entityId: orderId,
+        metadata: { orderNumber: order.orderNumber, items: stockSkipped },
+      });
+    }
+
+    await this.audit.record({
+      userId: actor.id,
+      action: 'order.complimentary',
+      entity: 'Order',
+      entityId: orderId,
+      metadata: {
+        orderNumber: order.orderNumber,
+        reason: dto.reason,
+        note: dto.note.trim(),
+        approverId: approver.id,
+        approverName: approver.name,
+        value: originalValue,
+      },
+    });
+
+    this.realtime.emitToBranch(branchId, 'order.updated', {
+      id: orderId,
+      status: 'PAID',
+    });
+    if (order.tableId) {
+      this.realtime.emitToBranch(branchId, 'table.updated', {
+        id: order.tableId,
+      });
+    }
+
+    return this.checkoutResult(branchId, orderId);
   }
 
   async refund(

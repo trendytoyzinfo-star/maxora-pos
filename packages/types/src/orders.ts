@@ -103,11 +103,15 @@ export const createOrderSchema = z.object({
   delivery: deliveryInfoSchema.optional(),
   // Scheduled order: ISO time in the future; the kitchen starts then.
   scheduledFor: z.string().datetime().optional(),
+  // POS order screen builds the bill first and sends to kitchen from the bill screen.
+  // Defaults to true for QR/kiosk/API/legacy callers.
+  sendToKitchen: z.boolean().optional(),
   items: z.array(cartItemSchema).min(1),
 });
 export type CreateOrderDto = z.infer<typeof createOrderSchema>;
 
 export const addOrderItemsSchema = z.object({
+  sendToKitchen: z.boolean().optional(),
   items: z.array(cartItemSchema).min(1),
 });
 export type AddOrderItemsDto = z.infer<typeof addOrderItemsSchema>;
@@ -186,11 +190,39 @@ export const checkoutSchema = z.object({
   // (the rest stays as an outstanding balance). Without it, a short payment
   // is rejected, as before.
   allowPartial: z.boolean().optional(),
+  // Paid earlier (already received): skip tendered/change and audit-log separately.
+  alreadyPaid: z.boolean().optional(),
   // One per checkout attempt; a repeat of the same key is answered with the
   // original result instead of charging again.
   requestId: z.string().min(8).max(64).optional(),
 });
 export type CheckoutDto = z.infer<typeof checkoutSchema>;
+
+export const COMPLIMENTARY_REASONS = [
+  "Guest of owner",
+  "Staff meal",
+  "Complaint",
+  "Promotion",
+  "Other",
+] as const;
+export type ComplimentaryReason = (typeof COMPLIMENTARY_REASONS)[number];
+
+export const complimentaryOrderSchema = z.object({
+  ...billAdjustmentFields,
+  discountReason: z.string().trim().min(1).max(200).optional(),
+  customerId: z.string().optional(),
+  reason: z.enum(COMPLIMENTARY_REASONS),
+  note: z.string().trim().min(1, "Enter a note explaining why").max(500),
+  approverId: z.string().min(1, "Choose who is approving"),
+  pin: z.string().regex(/^\d{4,8}$/, "PIN is 4 to 8 digits"),
+});
+export type ComplimentaryOrderDto = z.infer<typeof complimentaryOrderSchema>;
+
+export interface ComplimentaryApproverDto {
+  id: string;
+  name: string;
+  roleName: string;
+}
 
 // Reopening a paid bill. A person who holds orders.reopen sends just a reason; anyone else names an approver (a manager
 // or owner who has a PIN) and that approver's own PIN, typed at the counter.

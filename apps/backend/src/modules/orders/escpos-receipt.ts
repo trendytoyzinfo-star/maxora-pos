@@ -73,6 +73,9 @@ export interface EscposReceiptOrder {
   loyaltyPointsRedeemed: number;
   loyaltyDiscountAmount: number;
   totalAmount: number;
+  isComplimentary?: boolean;
+  complimentaryReason?: string | null;
+  complimentaryValue?: number | null;
   /** Discount as a percentage of the subtotal, printed next to the amount. */
   discountPercent?: number;
   /** A bill handed over before payment: no "paid in full" wording. */
@@ -215,11 +218,25 @@ export function buildReceiptEscPosJob({
     );
   }
   if (order.tipAmount > 0) w.row('Tip', money(order.tipAmount));
+  if (order.isComplimentary) {
+    w.row(
+      `Complimentary (${order.complimentaryReason ?? 'Approved'})`,
+      `-${money(order.complimentaryValue ?? 0)}`,
+    );
+  }
   w.rule();
-  w.row(order.isProvisional ? 'TOTAL DUE' : 'TOTAL', money(order.totalAmount), {
-    bold: true,
-    size: 'tall',
-  });
+  w.row(
+    order.isProvisional
+      ? 'TOTAL DUE'
+      : order.isComplimentary
+        ? 'COMPLIMENTARY'
+        : 'TOTAL',
+    money(order.totalAmount),
+    {
+      bold: true,
+      size: 'tall',
+    },
+  );
 
   if (order.payments.length > 0) {
     w.rule();

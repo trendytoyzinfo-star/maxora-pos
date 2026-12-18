@@ -20,7 +20,12 @@ export class DashboardService {
       recentOrders,
     ] = await Promise.all([
       this.prisma.order.aggregate({
-        where: { branchId, status: 'PAID', billedAt: { gte: startOfDay } },
+        where: {
+          branchId,
+          status: 'PAID',
+          isComplimentary: false,
+          billedAt: { gte: startOfDay },
+        },
         _sum: { totalAmount: true },
       }),
       this.prisma.order.count({

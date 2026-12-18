@@ -108,6 +108,11 @@ export function OrderDetailDialog({
               <Badge variant="secondary" className="font-normal">
                 {pending ? "Awaiting acceptance" : order.acceptance === "REJECTED" ? "Rejected" : order.status}
               </Badge>
+              {order.isComplimentary && (
+                <Badge variant="outline" className="border-primary/50 font-normal text-primary">
+                  Complimentary
+                </Badge>
+              )}
               {order.table && (
                 <span>Table {order.table.name ?? order.table.number}</span>
               )}
@@ -151,6 +156,14 @@ export function OrderDetailDialog({
                 <span>Total</span>
                 <span className="tabular-nums">{formatCurrency(order.totalAmount)}</span>
               </div>
+              {order.isComplimentary && (
+                <div className="mt-1 border-t border-border pt-1.5 text-xs text-muted-foreground">
+                  Complimentary ({order.complimentaryReason ?? "Approved"})
+                  {order.complimentaryValue ? ` · Original ${formatCurrency(order.complimentaryValue)}` : ""}
+                  {order.complimentaryApprovedBy ? ` · Approved by ${order.complimentaryApprovedBy.name}` : ""}
+                  {order.complimentaryNote ? ` — "${order.complimentaryNote}"` : ""}
+                </div>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">

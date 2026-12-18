@@ -17,6 +17,7 @@ import {
   addOrderItemsSchema,
   billPreviewSchema,
   checkoutSchema,
+  complimentaryOrderSchema,
   createOrderSchema,
   cancelOrderSchema,
   deleteOrdersSchema,
@@ -29,6 +30,7 @@ import {
   updateOrderSchema,
   type BillPreviewDto,
   type CheckoutDto,
+  type ComplimentaryOrderDto,
   type RemoveOrderItemDto,
   type ReopenOrderDto,
   type UpdateOrderDto,
@@ -81,7 +83,21 @@ function branchPrinterProfile(branch: {
   });
 }
 
-function toKotOrder(order: ReceiptData): EscposKotOrder {
+function toKotOrder(
+  order: ReceiptData,
+  onlyKotIds?: Set<string>,
+): EscposKotOrder {
+  const allowedItemIds =
+    onlyKotIds && onlyKotIds.size > 0
+      ? new Set(
+          order.kots
+            .filter((k) => onlyKotIds.has(k.id))
+            .flatMap((k) => k.items.map((ki) => ki.orderItemId)),
+        )
+      : null;
+  const items = allowedItemIds
+    ? order.items.filter((item) => allowedItemIds.has(item.id))
+    : order.items;
   return {
     orderNumber: order.orderNumber,
     type: order.type,
@@ -90,7 +106,7 @@ function toKotOrder(order: ReceiptData): EscposKotOrder {
       ? { label: order.table.name ?? `#${order.table.number}` }
       : null,
     customer: order.customer ? { name: order.customer.name ?? 'Guest' } : null,
-    items: order.items.map((item) => ({
+    items: items.map((item) => ({
       nameSnapshot: item.nameSnapshot,
       quantity: item.quantity,
       kitchenNote: item.kitchenNote,
@@ -136,6 +152,12 @@ function toEscposOrder(
     loyaltyPointsRedeemed: order.loyaltyPointsRedeemed,
     loyaltyDiscountAmount: Number(order.loyaltyDiscountAmount),
     totalAmount: Number(order.totalAmount),
+    isComplimentary: order.isComplimentary,
+    complimentaryReason: order.complimentaryReason,
+    complimentaryValue:
+      order.complimentaryValue != null
+        ? Number(order.complimentaryValue)
+        : null,
     ...overrides,
     items: order.items.map((item) => ({
       nameSnapshot: item.nameSnapshot,
@@ -234,6 +256,19 @@ export class OrdersController {
     });
   }
 
+  @Auth('bills.print')
+  @Get('complimentary-approvers')
+  async complimentaryApprovers(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.ordersService.getComplimentaryApprovers(
+      user.restaurantId,
+      branchId,
+    );
+  }
+
   @Auth('orders.create')
   @Get(':id')
   async getOrder(
@@ -267,8 +302,22 @@ export class OrdersController {
     @Body() body: unknown,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
-    const { items } = body as { items: never };
-    return this.ordersService.addItems(branchId, id, items);
+    const { items, sendToKitchen } = body as {
+      items: never;
+      sendToKitchen?: boolean;
+    };
+    return this.ordersService.addItems(branchId, id, items, { sendToKitchen });
+  }
+
+  @Auth('orders.create')
+  @Post(':id/send-to-kitchen')
+  async sendToKitchen(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.ordersService.sendToKitchen(branchId, id, user.id);
   }
 
   // Staff decide to send a table order to the kitchen without waiting for the online payment (the guest is
@@ -463,6 +512,24 @@ export class OrdersController {
     );
   }
 
+  @Auth('bills.print')
+  @Post(':id/complimentary')
+  @UsePipes(new ZodValidationPipe(complimentaryOrderSchema))
+  async complimentary(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.ordersService.markComplimentary(
+      branchId,
+      id,
+      user,
+      body as ComplimentaryOrderDto,
+    );
+  }
+
   // The bill / receipt page. For an open order it is the BILL as priced from
   // the adjustments in the query (same fields as bill-preview) and says
   // "payment pending"; for a paid order it is the receipt. Either way it only
@@ -517,15 +584,19 @@ export class OrdersController {
     @CurrentUser() user: SessionUser,
     @Query('branchId') branchId: string,
     @Param('id') id: string,
-    @Res() res: Response,
+    @Query('kotIds') kotIds?: string,
+    @Res() res?: Response,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
     const order = await this.ordersService.getReceiptData(branchId, id);
+    const idSet = kotIds
+      ? new Set(kotIds.split(',').map((s) => s.trim()).filter(Boolean))
+      : undefined;
     const html = buildKotHtml({
       branchName: order.branch.name,
-      order: toKotOrder(order),
+      order: toKotOrder(order, idSet),
     });
-    res.type('html').send(html);
+    res!.type('html').send(html);
   }
 
   // --- Direct-USB thermal printing (ESC/POS) ---------------------------------

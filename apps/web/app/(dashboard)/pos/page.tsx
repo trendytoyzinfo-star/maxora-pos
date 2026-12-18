@@ -3,24 +3,22 @@
 import { ChevronLeft, MonitorSmartphone, ShoppingCart } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
-import { StatusNote, useNoteToast } from "@/components/ui/status-note";
-import { publishDisplay } from "@/lib/customer-display";
 import { BranchNotice } from "@/components/layout/branch-notice";
-import { CartPanel, type DeliveryDetails, type PosOrderType } from "@/components/pos/cart-panel";
 import { cartLineKey, portionText, type CartLine, type Portion } from "@/components/pos/cart-line";
-import { clearDraft, switchTableDraft, type Drafts } from "@/lib/pos-drafts";
+import { CartPanel, type DeliveryDetails, type PosOrderType } from "@/components/pos/cart-panel";
 import { CheckoutPanel } from "@/components/pos/checkout-panel";
 import {
   createInitialDiscountOfferState,
   type DiscountOfferState,
 } from "@/components/pos/discount-dialog";
-import { usePrintKot } from "@/hooks/use-print";
-import { openKotPrint } from "@/lib/print";
+import { HoldOrdersButton } from "@/components/pos/hold-orders-drawer";
 import { KitchenProgressWidget } from "@/components/pos/kitchen-progress-widget";
 import { ModifierPickerDialog } from "@/components/pos/modifier-picker-dialog";
 import { PosTablePicker } from "@/components/pos/pos-table-picker";
 import { ProductGrid } from "@/components/pos/product-grid";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { useBranch } from "@/hooks/use-branch";
 import type { MenuItem } from "@/hooks/use-menu";
 import {
@@ -31,9 +29,10 @@ import {
   type OpenOrder,
 } from "@/hooks/use-orders";
 import { useFloors, type RestaurantTable } from "@/hooks/use-tables";
-import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
+import { publishDisplay } from "@/lib/customer-display";
 import { formatCurrency } from "@/lib/format";
+import { clearDraft, switchTableDraft, type Drafts } from "@/lib/pos-drafts";
 import { cn } from "@/lib/utils";
 
 export default function PosPage() {
@@ -42,6 +41,11 @@ export default function PosPage() {
       <PosPageInner />
     </Suspense>
   );
+}
+
+function normalizePosType(t: string): PosOrderType {
+  if (t === "DINE_IN" || t === "DELIVERY" || t === "TAKEAWAY") return t;
+  return "TAKEAWAY";
 }
 
 function PosPageInner() {
@@ -57,7 +61,6 @@ function PosPageInner() {
   const [delivery, setDelivery] = useState<DeliveryDetails>({ address: "", pincode: "", phone: "" });
   const [scheduledFor, setScheduledFor] = useState("");
   const [tableId, setTableIdRaw] = useState(preselectedTableId);
-  // Unsent cart per table, so switching tables never moves or loses items.
   const [drafts, setDrafts] = useState<Drafts<CartLine>>({});
   const setTableId = (next: string) => {
     if (next === tableId) return;
@@ -65,13 +68,16 @@ function PosPageInner() {
     setDrafts(r.drafts);
     setLines(r.lines);
     setSelectedBillId(null);
+    setHeldOrderTarget(null);
     setTableIdRaw(next);
   };
   const [selectedBillId, setSelectedBillId] = useState<string | null>(null);
+  // Non-table order (or specific order) loaded from Hold Orders -> "Add items"
+  const [heldOrderTarget, setHeldOrderTarget] = useState<OpenOrder | null>(null);
   const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
   const [activeOrder, setActiveOrder] = useState<CreatedOrder | null>(null);
   const [activeCustomer, setActiveCustomer] = useState<OpenOrder["customer"]>(null);
-  // /pos?tableId=... can change while this page stays mounted.
+
   const [seenPreselected, setSeenPreselected] = useState(preselectedTableId);
   if (preselectedTableId !== seenPreselected) {
     setSeenPreselected(preselectedTableId);
@@ -80,19 +86,11 @@ function PosPageInner() {
       setTableId(preselectedTableId);
     }
   }
-  // Phones show the menu full-screen and the cart/checkout as an overlay; from
-  // lg up both sit side by side and this flag is ignored.
+
   const [cartOpen, setCartOpen] = useState(false);
-  const [offers, setOffers] = useState<DiscountOfferState>(
-    createInitialDiscountOfferState,
-  );
-  const [kotPrintStatus, setKotPrintStatus] = useState<{
-    orderId: string;
-    status: "printed" | "failed";
-  } | null>(null);
+  const [offers, setOffers] = useState<DiscountOfferState>(createInitialDiscountOfferState);
   const submitInProgress = useRef(false);
 
-  // Mirror the cart to the customer-facing display (/customer-display).
   useEffect(() => {
     if (activeOrder) return;
     publishDisplay(
@@ -112,44 +110,16 @@ function PosPageInner() {
 
   const createOrder = useCreateOrder(branchId);
   const addOrderItems = useAddOrderItems(branchId);
-  const printKot = usePrintKot(branchId);
   const openBillsQuery = useOpenOrdersForTable(
     branchId,
     orderType === "DINE_IN" ? tableId || null : null,
   );
   const existingOrders = openBillsQuery.data;
-  // A table can carry several open bills; the user picks which one gets the
-  // new items (default: the newest). Until the table's bills are loaded we do
-  // not know whether this is a new bill or a new round, so submitting waits.
   const checkingTable =
     orderType === "DINE_IN" && !!tableId && (openBillsQuery.isPending || openBillsQuery.isFetching);
-  const existingOrder =
+  const existingTableOrder =
     existingOrders?.find((o) => o.id === selectedBillId) ?? existingOrders?.[0];
-
-  const printKotAutomatically = async (orderId: string) => {
-    let printed = false;
-    try {
-      if (!branchId) throw new Error("No branch selected");
-      await printKot.mutateAsync({ orderId });
-      printed = true;
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "ALREADY_PRINTED") {
-        printed = true;
-      } else if (branchId) {
-        try {
-          printed = await openKotPrint(orderId, branchId);
-        } catch {
-          printed = false;
-        }
-      }
-    }
-    setKotPrintStatus({ orderId, status: printed ? "printed" : "failed" });
-    if (printed) {
-      toast.success("Sent to kitchen. KOT printed.");
-    } else {
-      toast.error("Sent to kitchen, but the KOT could not be printed. Reprint from Orders.");
-    }
-  };
+  const existingOrder = heldOrderTarget ?? existingTableOrder;
 
   const addLine = (
     menuItemId: string,
@@ -208,10 +178,10 @@ function PosPageInner() {
 
   const removeLine = (key: string) => setLines((prev) => prev.filter((l) => l.key !== key));
 
+  // "Proceed to bill": creates or updates the order without sending to kitchen.
   const handleSubmit = () => {
     if (checkingTable || submitInProgress.current) return;
     submitInProgress.current = true;
-    setKotPrintStatus(null);
     const sentTableId = tableId;
     const items = lines.map((l) => ({
       menuItemId: l.menuItemId,
@@ -228,14 +198,16 @@ function PosPageInner() {
 
     if (existingOrder) {
       addOrderItems.mutate(
-        { orderId: existingOrder.id, dto: { items } },
+        { orderId: existingOrder.id, dto: { items, sendToKitchen: false } },
         {
           onSuccess: (order) => {
+            submitInProgress.current = false;
             setDrafts((d) => clearDraft(d, sentTableId));
-            setActiveCustomer(existingOrder.customer);
+            setHeldOrderTarget(null);
+            setActiveCustomer(existingOrder.customer ?? activeCustomer);
             setActiveOrder(order);
+            setLines([]);
             setCartOpen(true);
-            void printKotAutomatically(order.id);
           },
           onError: (err) => {
             submitInProgress.current = false;
@@ -250,6 +222,8 @@ function PosPageInner() {
       {
         type: orderType,
         tableId: orderType === "DINE_IN" ? tableId : undefined,
+        customerId: activeCustomer?.id,
+        sendToKitchen: false,
         ...(orderType === "DELIVERY" ? { delivery } : {}),
         ...(orderType !== "DINE_IN" && scheduledFor
           ? { scheduledFor: new Date(scheduledFor).toISOString() }
@@ -258,11 +232,11 @@ function PosPageInner() {
       },
       {
         onSuccess: (order) => {
+          submitInProgress.current = false;
           setDrafts((d) => clearDraft(d, sentTableId));
-          setActiveCustomer(null);
           setActiveOrder(order);
+          setLines([]);
           setCartOpen(true);
-          void printKotAutomatically(order.id);
         },
         onError: (err) => {
           submitInProgress.current = false;
@@ -274,34 +248,81 @@ function PosPageInner() {
 
   const viewExistingOrder = () => {
     if (existingOrder) {
-      setKotPrintStatus(null);
       setActiveCustomer(existingOrder.customer);
       setActiveOrder(existingOrder);
+      setHeldOrderTarget(null);
       setCartOpen(true);
     }
   };
 
-  // "Back to this table": leave the payment view but stay on the same table and
-  // the same bill, so staff can add another round now or take payment later.
-  // The sent items are already on the bill; unsent drafts of other tables stay.
-  const backToTable = () => {
-    if (!activeOrder || orderType !== "DINE_IN" || !tableId) return;
-    const billId = activeOrder.id;
+  const handleHoldAddItems = (order: OpenOrder) => {
     submitInProgress.current = false;
     setActiveOrder(null);
-    setActiveCustomer(null);
+    setLines([]);
+    setOffers(createInitialDiscountOfferState());
+    const nextType = normalizePosType(order.type);
+    setOrderType(nextType);
+    setActiveCustomer(order.customer ?? null);
+    if (nextType === "DINE_IN" && order.tableId) {
+      setHeldOrderTarget(null);
+      setTableIdRaw(order.tableId);
+      setSelectedBillId(order.id);
+    } else {
+      setTableIdRaw("");
+      setSelectedBillId(null);
+      setHeldOrderTarget(order);
+    }
+    setCartOpen(false);
+  };
+
+  const handleHoldBillAndPay = (order: OpenOrder) => {
+    submitInProgress.current = false;
+    setLines([]);
+    setOffers(createInitialDiscountOfferState());
+    setHeldOrderTarget(null);
+    setOrderType(normalizePosType(order.type));
+    setTableIdRaw(order.tableId ?? "");
+    setSelectedBillId(order.id);
+    setActiveCustomer(order.customer ?? null);
+    setActiveOrder(order);
+    setCartOpen(true);
+  };
+
+  const backToOrder = () => {
+    if (!activeOrder) return;
+    submitInProgress.current = false;
+    const targetAsOpen: OpenOrder = {
+      id: activeOrder.id,
+      orderNumber: activeOrder.orderNumber,
+      type: orderType,
+      tableId: orderType === "DINE_IN" ? tableId || null : null,
+      subtotal: activeOrder.subtotal,
+      taxAmount: activeOrder.taxAmount,
+      discountAmount: activeOrder.discountAmount,
+      tipAmount: activeOrder.tipAmount,
+      loyaltyPointsRedeemed: activeOrder.loyaltyPointsRedeemed,
+      loyaltyDiscountAmount: activeOrder.loyaltyDiscountAmount,
+      totalAmount: activeOrder.totalAmount,
+      status: activeOrder.status,
+      customer: activeCustomer ?? null,
+    };
+    setActiveOrder(null);
     setLines([]);
     setCartOpen(false);
-    setSelectedBillId(billId);
+    if (orderType === "DINE_IN" && tableId) {
+      setSelectedBillId(activeOrder.id);
+      setHeldOrderTarget(null);
+    } else {
+      setHeldOrderTarget(targetAsOpen);
+    }
   };
 
   const resetForNewOrder = () => {
     submitInProgress.current = false;
     setActiveOrder(null);
+    setHeldOrderTarget(null);
     setCartOpen(false);
     setOffers(createInitialDiscountOfferState());
-    setKotPrintStatus(null);
-    // The sent cart is gone; other tables' unsent drafts stay.
     setLines([]);
     setSelectedBillId(null);
     setTableIdRaw("");
@@ -311,17 +332,8 @@ function PosPageInner() {
   };
 
   const handleTablePick = (table: RestaurantTable) => setTableId(table.id);
-
-  // Counter-first: new tickets default to Takeaway so the menu shows at once;
-  // the table grid only appears when the cashier picks Dine-in (or arrives
-  // via ?tableId=...).
-  // Click-to-order: for a fresh dine-in ticket, land on a visual table grid
-  // first — the rest of the flow (menu, cart, bill-or-add-more) is
-  // unchanged once a table's picked. Takeaway orders and orders already
-  // mid-flow (tableId set, or viewing/paying an order) skip straight past
-  // it, same as arriving here from the Tables page's own "New order" link
-  // (?tableId=... pre-fills this and never shows the picker).
-  const showTablePicker = orderType === "DINE_IN" && !tableId && !activeOrder;
+  const showTablePicker =
+    orderType === "DINE_IN" && !tableId && !activeOrder && !heldOrderTarget;
 
   return (
     <div className="flex h-[calc(100dvh-10rem)] flex-col gap-4 lg:h-[calc(100dvh-8rem)]">
@@ -330,21 +342,43 @@ function PosPageInner() {
         <div className="min-w-0 flex-1">
           <KitchenProgressWidget branchId={branchId} />
         </div>
-        <a
-          href="/customer-display"
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-          title="Opens the customer-facing screen in a new window — drag it to the second monitor"
-        >
-          <MonitorSmartphone className="h-3.5 w-3.5" />
-          Customer display
-        </a>
+        <div className="flex shrink-0 items-center gap-2">
+          <HoldOrdersButton
+            branchId={branchId}
+            activeOrderId={activeOrder?.id ?? null}
+            onAddItems={handleHoldAddItems}
+            onBillAndPay={handleHoldBillAndPay}
+          />
+          <a
+            href="/customer-display"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+            title="Opens the customer-facing screen in a new window — drag it to the second monitor"
+          >
+            <MonitorSmartphone className="h-3.5 w-3.5" />
+            Customer display
+          </a>
+        </div>
       </div>
 
       <BranchNotice />
 
-      {showTablePicker ? (
+      {activeOrder ? (
+        <div className="min-h-0 flex-1">
+          <CheckoutPanel
+            order={activeOrder}
+            branchId={branchId}
+            orderType={orderType}
+            offers={offers}
+            onOffersChange={setOffers}
+            initialCustomer={activeCustomer}
+            onAddMore={backToOrder}
+            onDone={resetForNewOrder}
+            onNotify={(kind, msg) => toast[kind](msg)}
+          />
+        </div>
+      ) : showTablePicker ? (
         <Card className="flex-1 overflow-hidden p-5">
           <PosTablePicker
             floors={floors ?? []}
@@ -356,8 +390,8 @@ function PosPageInner() {
           />
         </Card>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
-          <div className="flex min-h-0 flex-col gap-3">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(420px,43%)]">
+          <div className="flex min-h-0 min-w-0 flex-col gap-3">
             <Card className="min-h-0 flex-1 overflow-hidden p-3 sm:p-5">
               <ProductGrid branchId={branchId} onSelect={handleSelect} />
             </Card>
@@ -365,7 +399,7 @@ function PosPageInner() {
 
           <Card
             className={cn(
-              "min-h-0 overflow-hidden p-5",
+              "min-h-0 min-w-0 overflow-hidden p-5",
               cartOpen
                 ? "max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:rounded-none max-lg:p-4 max-lg:pt-[max(1rem,env(safe-area-inset-top))] max-lg:pb-[max(1rem,env(safe-area-inset-bottom))]"
                 : "max-lg:hidden",
@@ -374,58 +408,57 @@ function PosPageInner() {
             <button
               type="button"
               onClick={() => setCartOpen(false)}
-              className="mb-3 -ml-1 flex items-center gap-1 text-sm font-medium text-muted-foreground lg:hidden"
+              className="mb-3 -ms-1 flex items-center gap-1 text-sm font-medium text-muted-foreground lg:hidden"
             >
               <ChevronLeft className="h-4 w-4" />
               Back to menu
             </button>
-            {activeOrder ? (
-              <CheckoutPanel
-                order={activeOrder}
-                branchId={branchId}
-                orderType={orderType}
-                kotPrintStatus={
-                  kotPrintStatus?.orderId === activeOrder.id ? kotPrintStatus.status : null
-                }
-                offers={offers}
-                onOffersChange={setOffers}
-                initialCustomer={activeCustomer}
-                onAddMore={backToTable}
-                onDone={resetForNewOrder}
-              />
-            ) : (
-              <CartPanel
-                lines={lines}
-                orderType={orderType}
-                onOrderTypeChange={setOrderType}
-                tables={tables}
-                tableId={tableId}
-                onTableChange={setTableId}
-                onIncrement={(key) => updateQuantity(key, 1)}
-                onDecrement={(key) => updateQuantity(key, -1)}
-                onRemove={removeLine}
-                onSubmit={handleSubmit}
-                isSubmitting={createOrder.isPending || addOrderItems.isPending}
-                existingOrderNumber={existingOrder?.orderNumber}
-                onViewExistingOrder={existingOrder ? viewExistingOrder : undefined}
-                openBills={existingOrders?.map((o) => ({ id: o.id, orderNumber: o.orderNumber }))}
-                selectedBillId={existingOrder?.id ?? null}
-                onSelectBill={setSelectedBillId}
-                checkingTable={checkingTable}
-                delivery={delivery}
-                onDeliveryChange={setDelivery}
-                scheduledFor={scheduledFor}
-                onScheduledForChange={setScheduledFor}
-                branchId={branchId}
-                offers={offers}
-                onOffersChange={setOffers}
-              />
-            )}
+            <CartPanel
+              lines={lines}
+              orderType={orderType}
+              onOrderTypeChange={(next) => {
+                setHeldOrderTarget(null);
+                setOrderType(next);
+              }}
+              tables={tables}
+              tableId={tableId}
+              onTableChange={setTableId}
+              onIncrement={(key) => updateQuantity(key, 1)}
+              onDecrement={(key) => updateQuantity(key, -1)}
+              onRemove={removeLine}
+              onSubmit={handleSubmit}
+              isSubmitting={createOrder.isPending || addOrderItems.isPending}
+              existingOrderNumber={existingOrder?.orderNumber}
+              existingOrderTotal={existingOrder ? Number(existingOrder.totalAmount) : undefined}
+              existingOrderItemCount={existingOrder?.items?.reduce((s, i) => s + i.quantity, 0)}
+              onViewExistingOrder={existingOrder ? viewExistingOrder : undefined}
+              onClearTargetOrder={
+                heldOrderTarget
+                  ? () => {
+                      setHeldOrderTarget(null);
+                      setLines([]);
+                    }
+                  : undefined
+              }
+              openBills={existingOrders?.map((o) => ({ id: o.id, orderNumber: o.orderNumber }))}
+              selectedBillId={existingOrder?.id ?? null}
+              onSelectBill={setSelectedBillId}
+              checkingTable={checkingTable}
+              delivery={delivery}
+              onDeliveryChange={setDelivery}
+              scheduledFor={scheduledFor}
+              onScheduledForChange={setScheduledFor}
+              branchId={branchId}
+              customer={activeCustomer}
+              onCustomerChange={setActiveCustomer}
+              offers={offers}
+              onOffersChange={setOffers}
+            />
           </Card>
         </div>
       )}
 
-      {!showTablePicker && !cartOpen && (lines.length > 0 || activeOrder || existingOrder) && (
+      {!showTablePicker && !cartOpen && !activeOrder && (lines.length > 0 || existingOrder) && (
         <button
           type="button"
           onClick={() => setCartOpen(true)}
@@ -434,13 +467,11 @@ function PosPageInner() {
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <ShoppingCart className="h-5 w-5" />
-            {activeOrder
-              ? `Order #${activeOrder.orderNumber} — pay`
-              : lines.length > 0
-                ? `View cart · ${lines.reduce((n, l) => n + l.quantity, 0)} items`
-                : `Open bill #${existingOrder?.orderNumber} — view`}
+            {lines.length > 0
+              ? `View cart · ${lines.reduce((n, l) => n + l.quantity, 0)} items`
+              : `Open bill #${existingOrder?.orderNumber} — view`}
           </span>
-          {!activeOrder && lines.length > 0 && (
+          {lines.length > 0 && (
             <span className="text-sm font-semibold tabular-nums">
               {formatCurrency(lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0))}
             </span>

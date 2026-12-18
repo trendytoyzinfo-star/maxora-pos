@@ -72,7 +72,7 @@ export class AccountingService {
         where: {
           method: 'CASH',
           createdAt: range,
-          order: { branchId },
+          order: { branchId, isComplimentary: false },
         },
         _sum: { amount: true },
       }),
@@ -154,7 +154,12 @@ export class AccountingService {
     const range = zonedRange(from, to, await this.time.tzForBranch(branchId));
     const [orders, refunds, expenses, runs] = await Promise.all([
       this.prisma.order.aggregate({
-        where: { branchId, status: 'PAID', billedAt: range },
+        where: {
+          branchId,
+          status: 'PAID',
+          isComplimentary: false,
+          billedAt: range,
+        },
         _sum: { totalAmount: true, tipAmount: true, taxAmount: true },
         _count: { _all: true },
       }),
@@ -218,6 +223,7 @@ export class AccountingService {
       where: {
         branchId,
         status: 'PAID',
+        isComplimentary: false,
         billedAt: zonedRange(from, to, await this.time.tzForBranch(branchId)),
       },
       select: {

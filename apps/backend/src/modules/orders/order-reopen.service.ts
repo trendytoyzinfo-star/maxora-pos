@@ -208,6 +208,11 @@ export class OrderReopenService {
           loyaltyDiscountAmount: 0,
           couponCode: null,
           promotionName: null,
+          isComplimentary: false,
+          complimentaryReason: null,
+          complimentaryNote: null,
+          complimentaryApprovedById: null,
+          complimentaryValue: null,
         },
       });
 

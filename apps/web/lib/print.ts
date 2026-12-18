@@ -88,9 +88,10 @@ export function openReceiptPrint(orderId: string, branchId: string, adj: BillQue
   return printInFrame(`/api/v1/orders/${orderId}/receipt?branchId=${branchId}${billQueryString(adj)}&t=${Date.now()}`);
 }
 
-export function openKotPrint(orderId: string, branchId: string): Promise<boolean> {
+export function openKotPrint(orderId: string, branchId: string, kotIds?: string[]): Promise<boolean> {
+  const k = kotIds && kotIds.length > 0 ? `&kotIds=${encodeURIComponent(kotIds.join(","))}` : "";
   if (canPrintOnDevice()) {
-    return printPageOnDevice(`/api/v1/orders/${orderId}/kot?branchId=${branchId}`, "Kitchen ticket");
+    return printPageOnDevice(`/api/v1/orders/${orderId}/kot?branchId=${branchId}${k}`, "Kitchen ticket");
   }
-  return printInFrame(`/api/v1/orders/${orderId}/kot?branchId=${branchId}&t=${Date.now()}`);
+  return printInFrame(`/api/v1/orders/${orderId}/kot?branchId=${branchId}${k}&t=${Date.now()}`);
 }

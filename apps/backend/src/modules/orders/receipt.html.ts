@@ -57,6 +57,9 @@ interface ReceiptOrder {
   loyaltyPointsRedeemed: number;
   loyaltyDiscountAmount: number;
   totalAmount: number;
+  isComplimentary?: boolean;
+  complimentaryReason?: string | null;
+  complimentaryValue?: number | null;
   /** Discount as a percentage of the subtotal, printed next to the amount. */
   discountPercent?: number;
   /** A bill handed over before payment: no "paid in full" wording. */
@@ -263,7 +266,12 @@ export function buildReceiptHtml({
     <hr class="rule">
     <table class="totals">
       ${totalRows.map(([l, v]) => `<tr><td>${esc(l)}</td><td class="num">${esc(v)}</td></tr>`).join('')}
-      <tr class="grand"><td>${order.isProvisional ? 'TOTAL DUE' : 'GRAND TOTAL'}</td><td class="num">${money(order.totalAmount)}</td></tr>
+      ${
+        order.isComplimentary
+          ? `<tr><td>Complimentary (${esc(order.complimentaryReason ?? 'Approved')})</td><td class="num">- ${money(order.complimentaryValue ?? 0)}</td></tr>`
+          : ''
+      }
+      <tr class="grand"><td>${order.isProvisional ? 'TOTAL DUE' : order.isComplimentary ? 'COMPLIMENTARY TOTAL' : 'GRAND TOTAL'}</td><td class="num">${money(order.totalAmount)}</td></tr>
     </table>
     ${
       paymentRows.length > 0
