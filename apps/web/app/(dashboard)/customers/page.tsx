@@ -8,16 +8,19 @@ import { AddCustomerDialog } from "@/components/customers/add-customer-dialog";
 import { EditCustomerDialog } from "@/components/customers/edit-customer-dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useBranch } from "@/hooks/use-branch";
 import { useCustomers, useDeleteCustomer, type Customer } from "@/hooks/use-customers";
 import { ApiError } from "@/lib/api";
+import { formatCurrency } from "@/lib/format";
 
 export default function CustomersPage() {
   const { branchId } = useBranch();
   const [search, setSearch] = useState("");
-  const { data: customers, isLoading } = useCustomers(branchId, search || undefined);
+  const [onlyOwing, setOnlyOwing] = useState(false);
+  const { data: customers, isLoading } = useCustomers(branchId, search || undefined, onlyOwing);
   const deleteCustomer = useDeleteCustomer(branchId);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
 
@@ -43,12 +46,21 @@ export default function CustomersPage() {
         <AddCustomerDialog branchId={branchId} />
       </div>
 
-      <Input
-        placeholder="Search by name, phone, or email…"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        className="max-w-sm"
-      />
+      <div className="flex flex-wrap items-center gap-4">
+        <Input
+          placeholder="Search by name, phone, or email…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="max-w-sm"
+        />
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+          <Checkbox
+            checked={onlyOwing}
+            onCheckedChange={(checked) => setOnlyOwing(Boolean(checked))}
+          />
+          <span>Owes money</span>
+        </label>
+      </div>
 
       <Card className="flex flex-col divide-y divide-border p-2">
         {isLoading ? (
@@ -58,57 +70,68 @@ export default function CustomersPage() {
             ))}
           </div>
         ) : customers && customers.length > 0 ? (
-          customers.map((c) => (
-            <Link
-              key={c.id}
-              href={`/customers/${c.id}`}
-              className="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-secondary"
-            >
-              <div className="flex flex-col">
-                <span className="text-sm font-medium text-foreground">
-                  {c.name ?? "Unnamed customer"}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  {[c.phone, c.email, c.pincode, c.status === "INACTIVE" ? "Inactive" : null].filter(Boolean).join(" · ") || "No contact info"}
-                </span>
-              </div>
-              <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1">
-                  <Star className="h-3.5 w-3.5" />
-                  {c.loyaltyPoints} pts
-                </span>
-                {Number(c.walletBalance) > 0 && (
-                  <span className="flex items-center gap-1">
-                    <Gift className="h-3.5 w-3.5" />₹{c.walletBalance}
+          customers.map((c) => {
+            const owes = Number(c.creditBalance ?? 0);
+            return (
+              <Link
+                key={c.id}
+                href={`/customers/${c.id}`}
+                className="flex items-center justify-between gap-4 px-4 py-3 transition-colors hover:bg-secondary"
+              >
+                <div className="flex flex-col">
+                  <span className="text-sm font-medium text-foreground">
+                    {c.name ?? "Unnamed customer"}
                   </span>
-                )}
-                <div className="flex items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-primary"
-                    title="Edit customer"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setEditingCustomer(c);
-                    }}
-                  >
-                    <Pencil className="h-4 w-4" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                    title="Delete customer"
-                    onClick={(e) => onDelete(e, c)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </Button>
+                  <span className="text-xs text-muted-foreground">
+                    {[c.phone, c.email, c.pincode, c.status === "INACTIVE" ? "Inactive" : null].filter(Boolean).join(" · ") || "No contact info"}
+                  </span>
                 </div>
-              </div>
-            </Link>
-          ))
+                <div className="flex items-center gap-4 text-xs text-muted-foreground">
+                  <div className="min-w-[90px] text-end tabular-nums">
+                    <span className="block text-[10px] uppercase tracking-wide text-muted-foreground">
+                      Owes
+                    </span>
+                    <span className={owes > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}>
+                      {formatCurrency(owes)}
+                    </span>
+                  </div>
+                  <span className="flex items-center gap-1">
+                    <Star className="h-3.5 w-3.5" />
+                    {c.loyaltyPoints} pts
+                  </span>
+                  {Number(c.walletBalance) > 0 && (
+                    <span className="flex items-center gap-1">
+                      <Gift className="h-3.5 w-3.5" />₹{c.walletBalance}
+                    </span>
+                  )}
+                  <div className="flex items-center gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-primary"
+                      title="Edit customer"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setEditingCustomer(c);
+                      }}
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                      title="Delete customer"
+                      onClick={(e) => onDelete(e, c)}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </div>
+                </div>
+              </Link>
+            );
+          })
         ) : (
           <div className="flex flex-col items-center gap-2 py-16 text-center">
             <p className="text-sm font-medium text-foreground">No customers yet</p>
