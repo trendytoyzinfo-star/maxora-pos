@@ -806,7 +806,15 @@ export class OrdersService {
         ...(filters.channel ? { channel: filters.channel } : {}),
         ...(filters.type ? { type: filters.type as never } : {}),
       },
-      include: { table: true, customer: true, items: true },
+      include: {
+        table: true,
+        customer: true,
+        items: true,
+        payments: {
+          select: { id: true, method: true, amount: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        },
+      },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });

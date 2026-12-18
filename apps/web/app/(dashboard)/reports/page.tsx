@@ -2,9 +2,11 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Download, Printer } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
@@ -23,11 +25,13 @@ interface ReportResult {
   title: string;
   columns: string[];
   rows: (string | number | null)[][];
+  rowLinks?: (string | null)[];
 }
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function ReportsPage() {
+  const router = useRouter();
   const { branchId } = useBranch();
   const { data: me } = useCurrentUser();
   const canExport = hasPermission(me?.user, "data.export");
@@ -36,14 +40,34 @@ export default function ReportsPage() {
     from: iso(new Date(Date.now() - 29 * 86_400_000)),
     to: iso(new Date()),
   }));
+  const [creditSearch, setCreditSearch] = useState("");
+  const [onlyOwing, setOnlyOwing] = useState(false);
 
   const { data: catalog } = useQuery({
     queryKey: ["reports", "catalog"],
     queryFn: () => api.get<CatalogEntry[]>("/reports"),
   });
-  const qs = `branchId=${branchId}&from=${range.from}&to=${range.to}`;
+  const isCreditLedger = key === "credit-ledger";
+  const params = new URLSearchParams({
+    branchId: branchId ?? "",
+    from: range.from,
+    to: range.to,
+  });
+  if (isCreditLedger) {
+    if (creditSearch.trim()) params.set("search", creditSearch.trim());
+    if (onlyOwing) params.set("onlyOwing", "true");
+  }
+  const qs = params.toString();
   const { data, isLoading, error } = useQuery({
-    queryKey: ["reports", key, branchId, range.from, range.to],
+    queryKey: [
+      "reports",
+      key,
+      branchId,
+      range.from,
+      range.to,
+      isCreditLedger ? creditSearch.trim() : "",
+      isCreditLedger ? onlyOwing : false,
+    ],
     queryFn: () => api.get<ReportResult>(`/reports/${key}?${qs}`),
     enabled: !!branchId && range.from <= range.to,
     retry: false,
@@ -86,6 +110,23 @@ export default function ReportsPage() {
           <div className="flex flex-wrap items-center gap-2 print:hidden">
             <Input type="date" className="w-40" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
             <Input type="date" className="w-40" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+            {isCreditLedger && (
+              <>
+                <Input
+                  placeholder="Search customer name or phone…"
+                  className="w-56"
+                  value={creditSearch}
+                  onChange={(e) => setCreditSearch(e.target.value)}
+                />
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm text-foreground">
+                  <Checkbox
+                    checked={onlyOwing}
+                    onCheckedChange={(checked) => setOnlyOwing(Boolean(checked))}
+                  />
+                  <span>Only customers who owe</span>
+                </label>
+              </>
+            )}
             <Button variant="outline" size="sm" onClick={() => window.print()}>
               <Printer className="mr-2 h-4 w-4" /> Print
             </Button>
@@ -120,13 +161,25 @@ export default function ReportsPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {data.rows.map((r, i) => (
-                    <tr key={i} className="border-t border-border">
-                      {r.map((cell, j) => (
-                        <td key={j} className="py-1.5 pr-4 tabular-nums">{cell ?? "—"}</td>
-                      ))}
-                    </tr>
-                  ))}
+                  {data.rows.map((r, i) => {
+                    const customerId = data.rowLinks?.[i] ?? null;
+                    const isTotalRow = isCreditLedger && customerId === null && r[0] === "Total";
+                    return (
+                      <tr
+                        key={i}
+                        onClick={customerId ? () => router.push(`/customers/${customerId}`) : undefined}
+                        className={cn(
+                          "border-t border-border",
+                          customerId && "cursor-pointer transition-colors hover:bg-secondary/60",
+                          isTotalRow && "bg-secondary/30 font-semibold",
+                        )}
+                      >
+                        {r.map((cell, j) => (
+                          <td key={j} className="py-1.5 pr-4 tabular-nums">{cell ?? "—"}</td>
+                        ))}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             ) : (

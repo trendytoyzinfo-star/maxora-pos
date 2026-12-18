@@ -3,7 +3,7 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import { permissionSatisfied } from '@maxora/types';
+import { formatPaymentSplitSummary, permissionSatisfied } from '@maxora/types';
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { localDate, localMinuteAndDay, zonedRange } from '../../common/time';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -15,10 +15,12 @@ export interface ReportResult {
   title: string;
   columns: string[];
   rows: CsvValue[][];
+  rowLinks?: (string | null)[];
 }
 
 export const REPORT_CATALOG = [
   { key: 'sales-daily', title: 'Daily sales', group: 'Sales' },
+  { key: 'transactions', title: 'Sales transactions', group: 'Sales' },
   { key: 'sales-by-item', title: 'Sales by item', group: 'Sales' },
   { key: 'sales-by-category', title: 'Sales by category', group: 'Sales' },
   { key: 'popular-items', title: 'Popular items', group: 'Sales' },
@@ -29,6 +31,7 @@ export const REPORT_CATALOG = [
   { key: 'peak-hours', title: 'Peak hours', group: 'Analytics' },
   { key: 'food-cost', title: 'Food cost & margins', group: 'Analytics' },
   { key: 'customers', title: 'Top customers', group: 'Customers' },
+  { key: 'credit-ledger', title: 'Credit ledger', group: 'Customers' },
   { key: 'retention', title: 'New vs returning customers', group: 'Customers' },
   { key: 'staff-sales', title: 'Staff sales', group: 'Staff' },
   { key: 'table-turnover', title: 'Table turnover', group: 'Operations' },
@@ -47,6 +50,7 @@ export const REPORT_CATALOG = [
 // reports.access (e.g. to an inventory manager) never leaks sales figures.
 export const SALES_REPORT_KEYS: ReadonlySet<string> = new Set([
   'sales-daily',
+  'transactions',
   'sales-by-item',
   'sales-by-category',
   'popular-items',
@@ -100,6 +104,7 @@ export class ReportsService {
     branchId: string,
     from: string,
     to: string,
+    filters?: { search?: string; onlyOwing?: boolean },
   ): Promise<ReportResult> {
     const entry = REPORT_CATALOG.find((r) => r.key === key);
     if (!entry) throw new BadRequestException(`Unknown report "${key}"`);
@@ -177,6 +182,49 @@ export class ReportsService {
               round2(r.disc),
               round2(r.tips),
             ]),
+        );
+      }
+
+      case 'transactions': {
+        const orders = await this.prisma.order.findMany({
+          where: {
+            branchId,
+            status: 'PAID',
+            billedAt: range,
+          },
+          orderBy: { billedAt: 'desc' },
+          select: {
+            orderNumber: true,
+            type: true,
+            totalAmount: true,
+            billedAt: true,
+            isComplimentary: true,
+            customer: { select: { name: true } },
+            payments: {
+              select: { method: true, amount: true },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            },
+          },
+        });
+        return out(
+          ['Order', 'Date', 'Type', 'Customer', 'Total', 'Payment method'],
+          orders.map((o) => [
+            `#${o.orderNumber}`,
+            localDate(o.billedAt!, tz),
+            o.type.replace('_', ' '),
+            o.customer?.name ?? 'Walk-in',
+            round2(Number(o.totalAmount)),
+            o.isComplimentary
+              ? 'Complimentary'
+              : o.payments.length > 0
+                ? formatPaymentSplitSummary(
+                    o.payments.map((p) => ({
+                      method: p.method,
+                      amount: Number(p.amount),
+                    })),
+                  )
+                : '—',
+          ]),
         );
       }
 
@@ -263,13 +311,23 @@ export class ReportsService {
       }
 
       case 'payment-methods': {
-        const [g, comp] = await Promise.all([
+        const [g, creditGiven, creditReceived, comp] = await Promise.all([
           this.prisma.payment.groupBy({
             by: ['method'],
             where: {
               createdAt: range,
               order: { branchId, status: 'PAID', isComplimentary: false },
             },
+            _count: { _all: true },
+            _sum: { amount: true },
+          }),
+          this.prisma.creditEntry.aggregate({
+            where: { branchId, type: 'CHARGE', createdAt: range },
+            _count: { _all: true },
+            _sum: { amount: true },
+          }),
+          this.prisma.creditEntry.aggregate({
+            where: { branchId, type: 'RECEIPT', createdAt: range },
             _count: { _all: true },
             _sum: { amount: true },
           }),
@@ -288,6 +346,16 @@ export class ReportsService {
           r.method,
           r._count._all,
           round2(Number(r._sum.amount ?? 0)),
+        ]);
+        rows.push([
+          'Credit given',
+          creditGiven._count._all,
+          round2(Number(creditGiven._sum.amount ?? 0)),
+        ]);
+        rows.push([
+          'Credit received',
+          creditReceived._count._all,
+          round2(Number(creditReceived._sum.amount ?? 0)),
         ]);
         const compCount = comp._count._all;
         const compValue = round2(Number(comp._sum.complimentaryValue ?? 0));
@@ -488,6 +556,136 @@ export class ReportsService {
             ];
           }),
         );
+      }
+
+      case 'credit-ledger': {
+        const search = filters?.search?.trim();
+        const onlyOwing = filters?.onlyOwing === true;
+        const customers = await this.prisma.customer.findMany({
+          where: {
+            branchId,
+            ...(onlyOwing ? { creditBalance: { gt: 0 } } : {}),
+            ...(search
+              ? {
+                  OR: [
+                    { name: { contains: search, mode: 'insensitive' } },
+                    { phone: { contains: search } },
+                  ],
+                }
+              : {}),
+            ...(!onlyOwing && !search
+              ? {
+                  OR: [
+                    { creditBalance: { gt: 0 } },
+                    { creditEntries: { some: {} } },
+                  ],
+                }
+              : {}),
+          },
+          select: {
+            id: true,
+            name: true,
+            phone: true,
+            creditBalance: true,
+            creditEntries: {
+              select: { type: true, amount: true, createdAt: true },
+              orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            },
+          },
+          orderBy: [{ creditBalance: 'desc' }, { name: 'asc' }],
+        });
+
+        const nowMs = Date.now();
+        const rows: CsvValue[][] = [];
+        const rowLinks: (string | null)[] = [];
+        let totalGiven = 0;
+        let totalReceived = 0;
+        let totalBalance = 0;
+
+        for (const c of customers) {
+          let givenInRange = 0;
+          let receivedInRange = 0;
+          let lastActivity: Date | null = null;
+          let repaidPool = 0;
+          const charges: { amount: number; createdAt: Date }[] = [];
+
+          for (const e of c.creditEntries) {
+            const amt = Number(e.amount);
+            if (!lastActivity || e.createdAt > lastActivity) {
+              lastActivity = e.createdAt;
+            }
+            const inRange = e.createdAt >= range.gte && e.createdAt < range.lt;
+            if (e.type === 'CHARGE') {
+              if (inRange) givenInRange += amt;
+              charges.push({ amount: amt, createdAt: e.createdAt });
+            } else if (e.type === 'RECEIPT') {
+              if (inRange) receivedInRange += amt;
+              repaidPool += amt;
+            } else {
+              repaidPool += amt;
+            }
+          }
+
+          const balanceDueNow = round2(Number(c.creditBalance));
+          let daysOldestUnpaid: number | string = '—';
+          if (balanceDueNow > 0 && charges.length > 0) {
+            let covered = round2(repaidPool);
+            for (const ch of charges) {
+              if (covered + 1e-6 >= ch.amount) {
+                covered = round2(covered - ch.amount);
+              } else {
+                daysOldestUnpaid = Math.max(
+                  0,
+                  Math.floor((nowMs - ch.createdAt.getTime()) / 86_400_000),
+                );
+                break;
+              }
+            }
+          }
+
+          totalGiven += givenInRange;
+          totalReceived += receivedInRange;
+          totalBalance += balanceDueNow;
+
+          rows.push([
+            c.name ?? '(no name)',
+            c.phone ?? '—',
+            round2(givenInRange),
+            round2(receivedInRange),
+            balanceDueNow,
+            lastActivity ? localDate(lastActivity, tz) : '—',
+            daysOldestUnpaid,
+          ]);
+          rowLinks.push(c.id);
+        }
+
+        if (rows.length > 0) {
+          rows.push([
+            'Total',
+            `${rows.length} customer(s)`,
+            round2(totalGiven),
+            round2(totalReceived),
+            round2(totalBalance),
+            '',
+            '',
+          ]);
+          rowLinks.push(null);
+        }
+
+        return {
+          ...base,
+          columns: [
+            'Customer',
+            'Phone',
+            'Credit given',
+            'Received',
+            'Balance due now',
+            'Last activity',
+            'Days since oldest unpaid credit',
+          ],
+          rows,
+          rowLinks,
+        };
       }
 
       case 'retention': {

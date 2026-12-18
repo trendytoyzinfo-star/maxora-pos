@@ -1,5 +1,6 @@
 "use client";
 
+import { formatPaymentSplitSummary } from "@maxora/types";
 import { useRealtimeState } from "@/lib/realtime-status";
 import { BranchNotice } from "@/components/layout/branch-notice";
 import { AlertTriangle, ChefHat, SlidersHorizontal, ClipboardList, Flame, Globe, HandCoins, ReceiptText, Store, Timer, TrendingUp, Trash2, UserRound, Users, Wallet } from "lucide-react";
@@ -364,17 +365,26 @@ export default function DashboardPage() {
                     className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md text-left outline-none transition hover:opacity-80 focus-visible:ring-2 focus-visible:ring-primary"
                     title="View order details"
                   >
-                    <div className="flex flex-col">
+                    <div className="flex min-w-0 flex-col">
                       <span className="font-medium text-foreground">#{order.orderNumber}</span>
-                      <Badge
-                        variant="secondary"
-                        className={cn(
-                          "mt-0.5 w-fit text-[11px] font-normal",
-                          isOnline && "bg-primary/10 text-primary",
-                        )}
-                      >
-                        {order.type.replace("_", " ")}
-                      </Badge>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          variant="secondary"
+                          className={cn(
+                            "w-fit text-[11px] font-normal",
+                            isOnline && "bg-primary/10 text-primary",
+                          )}
+                        >
+                          {order.type.replace("_", " ")}
+                        </Badge>
+                        {order.isComplimentary ? (
+                          <span className="text-[11px] text-primary">Complimentary</span>
+                        ) : order.payments && order.payments.length > 0 ? (
+                          <span className="truncate text-[11px] text-muted-foreground">
+                            {formatPaymentSplitSummary(order.payments)}
+                          </span>
+                        ) : null}
+                      </div>
                     </div>
                     <span className="font-medium tabular-nums text-foreground">
                       {formatCurrency(order.totalAmount)}

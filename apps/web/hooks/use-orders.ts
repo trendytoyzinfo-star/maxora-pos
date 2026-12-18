@@ -240,6 +240,7 @@ export interface ManagedOrder {
   table: { id: string; name: string | null; number: number } | null;
   customer: Customer | null;
   items: { id: string; nameSnapshot: string; quantity: number }[];
+  payments?: { id: string; method: string; amount: string }[];
 }
 
 export type OrderTab = "pending" | "active" | "history";

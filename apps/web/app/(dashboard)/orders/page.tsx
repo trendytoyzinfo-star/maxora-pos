@@ -1,5 +1,6 @@
 "use client";
 
+import { formatPaymentSplitSummary } from "@maxora/types";
 import { Clock, Trash2, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
@@ -287,6 +288,11 @@ function OrderRow({
           )}
         </div>
         <span className="truncate text-xs text-muted-foreground">{summary}</span>
+        {order.payments && order.payments.length > 0 && (
+          <span className="truncate text-xs font-medium text-foreground/80">
+            {formatPaymentSplitSummary(order.payments)}
+          </span>
+        )}
         {order.type === "DELIVERY" && order.deliveryAddress && (
           <span className="truncate text-xs text-muted-foreground">
             📍 {order.deliveryAddress}

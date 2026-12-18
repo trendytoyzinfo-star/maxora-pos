@@ -39,10 +39,15 @@ export class ReportsController {
     @Query('branchId') branchId: string,
     @Query('from') from: string,
     @Query('to') to: string,
+    @Query('search') search?: string,
+    @Query('onlyOwing') onlyOwing?: string,
   ) {
     assertCanViewReport(u.permissions, key);
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    return this.reports.run(key, branchId, from, to);
+    return this.reports.run(key, branchId, from, to, {
+      search,
+      onlyOwing: onlyOwing === 'true' || onlyOwing === '1',
+    });
   }
 
   // Exporting takes the extra data.export permission on top of viewing.
@@ -55,10 +60,15 @@ export class ReportsController {
     @Query('branchId') branchId: string,
     @Query('from') from: string,
     @Query('to') to: string,
+    @Query('search') search?: string,
+    @Query('onlyOwing') onlyOwing?: string,
   ) {
     assertCanViewReport(u.permissions, key);
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    const r = await this.reports.run(key, branchId, from, to);
+    const r = await this.reports.run(key, branchId, from, to, {
+      search,
+      onlyOwing: onlyOwing === 'true' || onlyOwing === '1',
+    });
     return toCsv(r.columns, r.rows);
   }
 
@@ -72,13 +82,18 @@ export class ReportsController {
     @Query('from') from: string,
     @Query('to') to: string,
     @Query('format') format = 'xlsx',
+    @Query('search') search: string | undefined,
+    @Query('onlyOwing') onlyOwing: string | undefined,
     @Res() res: Response,
   ) {
     if (!isExportFormat(format))
       throw new BadRequestException('format must be csv, xlsx or pdf');
     assertCanViewReport(u.permissions, key);
     await this.branchAccess.assertAccess(u.restaurantId, branchId);
-    const r = await this.reports.run(key, branchId, from, to);
+    const r = await this.reports.run(key, branchId, from, to, {
+      search,
+      onlyOwing: onlyOwing === 'true' || onlyOwing === '1',
+    });
     const body = await renderReport(r, format, `${from} to ${to}`);
     const t = EXPORT_TYPES[format];
     res.setHeader('Content-Type', t.mime);

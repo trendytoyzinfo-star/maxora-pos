@@ -28,6 +28,8 @@ export interface DashboardSummary {
     type: string;
     totalAmount: string;
     billedAt: string;
+    isComplimentary?: boolean;
+    payments?: { method: string; amount: string }[];
   }[];
 }
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { formatPaymentSplitSummary } from "@maxora/types";
 import { Check, MessageCircle, Pencil, Phone, X } from "lucide-react";
 import { useState } from "react";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
@@ -156,6 +157,14 @@ export function OrderDetailDialog({
                 <span>Total</span>
                 <span className="tabular-nums">{formatCurrency(order.totalAmount)}</span>
               </div>
+              {order.payments && order.payments.length > 0 && (
+                <div className="mt-1 flex items-center justify-between gap-2 border-t border-border/70 pt-1.5 text-xs">
+                  <span className="text-muted-foreground">Payment</span>
+                  <span className="font-medium text-foreground text-end">
+                    {formatPaymentSplitSummary(order.payments)}
+                  </span>
+                </div>
+              )}
               {order.isComplimentary && (
                 <div className="mt-1 border-t border-border pt-1.5 text-xs text-muted-foreground">
                   Complimentary ({order.complimentaryReason ?? "Approved"})

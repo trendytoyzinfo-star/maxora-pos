@@ -59,6 +59,11 @@ export class DashboardService {
           type: true,
           totalAmount: true,
           billedAt: true,
+          isComplimentary: true,
+          payments: {
+            select: { method: true, amount: true },
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          },
         },
       }),
     ]);
