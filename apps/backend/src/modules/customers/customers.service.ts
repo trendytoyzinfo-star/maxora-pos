@@ -1,19 +1,26 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type {
+  CreditLimitDto,
+  CreditReceiptDto,
   CustomerAddressDto,
   CustomerAddressUpdateDto,
   CustomerDto,
 } from '@maxora/types';
+import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
 
-  list(branchId: string, search?: string) {
+  list(branchId: string, search?: string, onlyOwing?: boolean) {
     return this.prisma.customer.findMany({
       where: {
         branchId,
+        ...(onlyOwing ? { creditBalance: { gt: 0 } } : {}),
         ...(search
           ? {
               OR: [
@@ -49,6 +56,149 @@ export class CustomersService {
     });
     if (!customer) throw new NotFoundException('Customer not found');
     return customer;
+  }
+
+  async creditLedger(
+    branchId: string,
+    customerId: string,
+    page = 1,
+    pageSize = 25,
+  ) {
+    await this.assertInBranch(branchId, customerId);
+    const safePage = Math.max(1, Math.floor(page));
+    const safePageSize = Math.min(100, Math.max(1, Math.floor(pageSize)));
+    const where = { branchId, customerId };
+    const [entries, total, customer] = await Promise.all([
+      this.prisma.creditEntry.findMany({
+        where,
+        include: {
+          order: { select: { id: true, orderNumber: true } },
+          createdBy: { select: { id: true, name: true } },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        skip: (safePage - 1) * safePageSize,
+        take: safePageSize,
+      }),
+      this.prisma.creditEntry.count({ where }),
+      this.prisma.customer.findUniqueOrThrow({
+        where: { id: customerId },
+        select: { creditBalance: true, creditLimit: true },
+      }),
+    ]);
+    const creditBalance = Number(customer.creditBalance);
+    const creditLimit =
+      customer.creditLimit === null ? null : Number(customer.creditLimit);
+    const mappedEntries = entries.map((entry) => ({
+      id: entry.id,
+      orderId: entry.orderId ?? null,
+      orderNumber: entry.order?.orderNumber ?? null,
+      type: entry.type,
+      method: entry.method,
+      amount: Number(entry.amount),
+      balanceAfter: Number(entry.balanceAfter),
+      reference: entry.reference,
+      note: entry.note,
+      date: entry.createdAt,
+      who: entry.createdBy
+        ? { id: entry.createdBy.id, name: entry.createdBy.name }
+        : null,
+    }));
+    return {
+      customerId,
+      creditBalance,
+      creditLimit,
+      balance: creditBalance,
+      limit: creditLimit,
+      entries: mappedEntries,
+      data: mappedEntries,
+      total,
+      page: safePage,
+      pageSize: safePageSize,
+      totalPages: Math.max(1, Math.ceil(total / safePageSize)),
+    };
+  }
+
+  async receiveCredit(
+    branchId: string,
+    customerId: string,
+    userId: string,
+    dto: CreditReceiptDto,
+  ) {
+    const entry = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${customerId} AND "branchId" = ${branchId} FOR UPDATE`;
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, branchId },
+      });
+      if (!customer) throw new NotFoundException('Customer not found');
+      const balance = Number(customer.creditBalance);
+      if (dto.amount > balance) {
+        throw new BadRequestException(
+          `Customer owes only Rs ${balance.toFixed(2)}`,
+        );
+      }
+      const balanceAfter = Number((balance - dto.amount).toFixed(2));
+      await tx.customer.update({
+        where: { id: customerId },
+        data: { creditBalance: { decrement: dto.amount } },
+      });
+      return tx.creditEntry.create({
+        data: {
+          branchId,
+          customerId,
+          type: 'RECEIPT',
+          amount: dto.amount,
+          method: dto.method,
+          reference: dto.reference?.trim() || null,
+          note: dto.note?.trim() || null,
+          balanceAfter,
+          createdById: userId,
+          createdAt: new Date(dto.receivedAt),
+        },
+      });
+    });
+    await this.audit.record({
+      userId,
+      action: 'customer.credit_receipt_recorded',
+      entity: 'Customer',
+      entityId: customerId,
+      metadata: { amount: dto.amount, method: dto.method },
+    });
+    return entry;
+  }
+
+  async setCreditLimit(
+    branchId: string,
+    customerId: string,
+    userId: string,
+    dto: CreditLimitDto,
+  ) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${customerId} AND "branchId" = ${branchId} FOR UPDATE`;
+      const customer = await tx.customer.findFirst({
+        where: { id: customerId, branchId },
+      });
+      if (!customer) throw new NotFoundException('Customer not found');
+      return tx.customer.update({
+        where: { id: customerId },
+        data: { creditLimit: dto.creditLimit },
+        select: { id: true, creditLimit: true, creditBalance: true },
+      });
+    });
+    await this.audit.record({
+      userId,
+      action: 'customer.credit_limit_changed',
+      entity: 'Customer',
+      entityId: customerId,
+      metadata: {
+        creditLimit:
+          result.creditLimit === null ? null : Number(result.creditLimit),
+      },
+    });
+    return {
+      creditLimit:
+        result.creditLimit === null ? null : Number(result.creditLimit),
+      creditBalance: Number(result.creditBalance),
+    };
   }
 
   // An empty PIN code means "none", stored as null.

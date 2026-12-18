@@ -22,6 +22,7 @@ import {
   cancelOrderSchema,
   deleteOrdersSchema,
   mergeOrdersSchema,
+  permissionSatisfied,
   refundSchema,
   reopenOrderSchema,
   rejectOrderSchema,
@@ -485,6 +486,14 @@ export class OrdersController {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
     const dto = body as CheckoutDto;
     assertMayAdjust(user, dto);
+    if (
+      dto.payments.some((payment) => payment.method === 'CREDIT') &&
+      !permissionSatisfied(user.permissions, 'customers.credit')
+    ) {
+      throw new ForbiddenException(
+        'Missing permission to take customer credit',
+      );
+    }
     // `bills.print` (required above) only covers settling a bill at its
     // already-priced total — discounting it further is a distinct,
     // separately-grantable permission (see packages/types/src/permissions.ts;
@@ -509,6 +518,8 @@ export class OrdersController {
       user.id,
       dto,
       mayExceedDiscountCap(user),
+      permissionSatisfied(user.permissions, 'discounts.unlimited') ||
+        permissionSatisfied(user.permissions, 'orders.reopen'),
     );
   }
 

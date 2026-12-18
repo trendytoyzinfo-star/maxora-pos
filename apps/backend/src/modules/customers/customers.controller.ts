@@ -6,14 +6,19 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UsePipes,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import {
+  creditLimitSchema,
+  creditReceiptSchema,
   customerAddressSchema,
   customerAddressUpdateSchema,
   customerSchema,
+  type CreditLimitDto,
+  type CreditReceiptDto,
   type SessionUser,
 } from '@maxora/types';
 import { Auth } from '../../common/decorators/auth.decorator';
@@ -38,9 +43,14 @@ export class CustomersController {
     @CurrentUser() user: SessionUser,
     @Query('branchId') branchId: string,
     @Query('search') search?: string,
+    @Query('onlyOwing') onlyOwing?: string,
   ) {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
-    return this.customersService.list(branchId, search);
+    return this.customersService.list(
+      branchId,
+      search,
+      onlyOwing === 'true' || onlyOwing === '1',
+    );
   }
 
   // Points balance, available rewards, referral code and recent point changes.
@@ -54,6 +64,60 @@ export class CustomersController {
     await this.branchAccess.assertAccess(user.restaurantId, branchId);
     await this.customersService.getById(branchId, id); // 404 if not in this branch
     return this.referrals.summary(user.restaurantId, id);
+  }
+
+  @Auth('customers.credit')
+  @Get(':id/credit')
+  async creditLedger(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '25',
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.customersService.creditLedger(
+      branchId,
+      id,
+      Number(page) || 1,
+      Number(pageSize) || 25,
+    );
+  }
+
+  @Auth('customers.credit')
+  @Post(':id/credit/receipts')
+  @UsePipes(new ZodValidationPipe(creditReceiptSchema))
+  async receiveCredit(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.customersService.receiveCredit(
+      branchId,
+      id,
+      user.id,
+      body as CreditReceiptDto,
+    );
+  }
+
+  @Auth('customers.credit')
+  @Put([':id/credit-limit', ':id/credit/limit'])
+  @UsePipes(new ZodValidationPipe(creditLimitSchema))
+  async setCreditLimit(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    return this.customersService.setCreditLimit(
+      branchId,
+      id,
+      user.id,
+      body as CreditLimitDto,
+    );
   }
 
   @Auth('customers.manage')

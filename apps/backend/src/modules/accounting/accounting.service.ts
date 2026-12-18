@@ -67,12 +67,21 @@ export class AccountingService {
   async closingPreview(branchId: string, date: string, openingFloat = 0) {
     const from = dayStart(date); // @db.Date column: a plain calendar date
     const range = zonedRange(date, date, await this.time.tzForBranch(branchId));
-    const [sales, refunds, expenses] = await Promise.all([
+    const [sales, creditReceipts, refunds, expenses] = await Promise.all([
       this.prisma.payment.aggregate({
         where: {
           method: 'CASH',
           createdAt: range,
           order: { branchId, isComplimentary: false },
+        },
+        _sum: { amount: true },
+      }),
+      this.prisma.creditEntry.aggregate({
+        where: {
+          branchId,
+          type: 'RECEIPT',
+          method: 'CASH',
+          createdAt: range,
         },
         _sum: { amount: true },
       }),
@@ -89,7 +98,9 @@ export class AccountingService {
         _sum: { amount: true },
       }),
     ]);
-    const cashSales = Number(sales._sum.amount ?? 0);
+    const cashSales =
+      Number(sales._sum.amount ?? 0) +
+      Number(creditReceipts._sum.amount ?? 0);
     const cashRefunds = Number(refunds._sum.amount ?? 0);
     const cashExpenses = Number(expenses._sum.amount ?? 0);
     return {

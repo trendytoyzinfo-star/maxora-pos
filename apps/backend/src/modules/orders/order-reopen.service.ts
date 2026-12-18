@@ -151,6 +151,46 @@ export class OrderReopenService {
 
       const cycle = await tx.orderReopen.count({ where: { orderId } });
 
+      const creditPayments = order.payments.filter(
+        (payment) => payment.method === 'CREDIT',
+      );
+      if (order.customerId && creditPayments.length > 0) {
+        const creditCharged = round2(
+          creditPayments.reduce(
+            (sum, payment) => sum + Number(payment.amount),
+            0,
+          ),
+        );
+        await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${order.customerId} AND "branchId" = ${branchId} FOR UPDATE`;
+        const customer = await tx.customer.findFirst({
+          where: { id: order.customerId, branchId },
+          select: { creditBalance: true },
+        });
+        if (!customer) throw new NotFoundException('Customer not found');
+        const balance = Number(customer.creditBalance);
+        const reversed = Math.min(balance, creditCharged);
+        if (reversed > 0) {
+          await tx.customer.update({
+            where: { id: order.customerId },
+            data: { creditBalance: { decrement: reversed } },
+          });
+        }
+        await tx.creditEntry.create({
+          data: {
+            branchId,
+            customerId: order.customerId,
+            orderId,
+            paymentId: creditPayments[0].id,
+            type: 'ADJUSTMENT',
+            amount: reversed,
+            method: 'CREDIT',
+            note: 'Reversed credit charge when reopening the order',
+            balanceAfter: round2(balance - reversed),
+            createdById: actor.id,
+          },
+        });
+      }
+
       // 1. Stock the sale took out goes back.
       const stockRestored = await this.inventory.reverseAllForOrder(
         tx,

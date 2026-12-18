@@ -30,6 +30,7 @@ export const PERMISSIONS = [
   { key: "reservations.manage", label: "Manage Reservations", category: "Reservations" },
   { key: "settings.manage", label: "Manage Settings", category: "Admin" },
   { key: "customers.manage", label: "Manage Customers & Loyalty", category: "CRM" },
+  { key: "customers.credit", label: "Manage Customer Credit", category: "CRM" },
   { key: "audit_log.view", label: "View Audit Log", category: "Admin" },
   { key: "roles.manage", label: "Manage Roles", category: "Admin" },
   { key: "backup.manage", label: "Manage Backups", category: "Admin" },
@@ -60,6 +61,7 @@ export type PermissionKey = (typeof PERMISSIONS)[number]["key"];
 export const PERMISSION_IMPLIES: Partial<Record<PermissionKey, PermissionKey[]>> = {
   "menu.manage": ["menu.view"],
   "tables.manage": ["tables.view"],
+  "customers.manage": ["customers.credit"],
   // Whoever manages inventory may also record and reverse production.
   "inventory.manage": ["production.record", "production.void", "production.post", "production.report", "production.quality", "journal.manage"],
   // The Stock Journal manager runs every kind of journal entry, so it carries all the production permissions too.
@@ -107,13 +109,13 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<StaffRole, PermissionKey[]> = {
     "sales.view", "orders.create", "orders.edit", "orders.cancel", "orders.accept",
     "discounts.apply", "discounts.unlimited", "bills.print", "tables.manage", "tables.view", "menu.manage", "menu.view",
     "inventory.manage", "reports.access", "kds.manage",
-    "reservations.manage", "customers.manage", "refunds.process", "orders.reopen",
+    "reservations.manage", "customers.manage", "customers.credit", "refunds.process", "orders.reopen",
     "attendance.manage", "delivery.manage", "staff.manage", "accounting.manage", "marketing.manage", "operations.manage",
     "menu.price", "table.session", "ratings.view", "nfc.manage",
   ],
   CASHIER: [
     "table.session", "orders.create", "orders.edit", "orders.accept", "bills.print", "discounts.apply",
-    "sales.view", "customers.manage", "dashboard.sales.view",
+    "sales.view", "customers.manage", "customers.credit", "dashboard.sales.view",
     "menu.view", "tables.view",
   ],
   // Waiters read the menu and floor plan and run orders; they cannot edit

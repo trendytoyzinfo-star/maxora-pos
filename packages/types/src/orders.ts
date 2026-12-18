@@ -198,9 +198,19 @@ export const checkoutSchema = z.object({
         // change given back). Only meaningful for CASH.
         tendered: z.coerce.number().positive().optional(),
         reference: z.string().optional(),
+      }).superRefine((payment, ctx) => {
+        if (payment.method === "CREDIT" && payment.tendered !== undefined) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["tendered"],
+            message: "Credit payments cannot have an amount received",
+          });
+        }
       }),
     )
     .default([]),
+  creditOverrideApproverId: z.string().optional(),
+  creditOverridePin: z.string().trim().min(4).max(12).optional(),
   // Record these payments without closing the bill when they do not cover it
   // (the rest stays as an outstanding balance). Without it, a short payment
   // is rejected, as before.

@@ -1722,6 +1722,7 @@ export class OrdersService {
     userId: string,
     dto: CheckoutDto,
     mayExceedDiscountCap = false,
+    mayOverrideCreditLimit = mayExceedDiscountCap,
   ) {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, branchId },
@@ -1765,6 +1766,12 @@ export class OrdersService {
       if (!customer) throw new BadRequestException('Customer not found');
       effectiveCustomerId = customer.id;
     }
+    const hasCreditPayment = dto.payments.some((p) => p.method === 'CREDIT');
+    if (hasCreditPayment && !effectiveCustomerId) {
+      throw new BadRequestException(
+        'Choose a customer (name and phone) to give credit.',
+      );
+    }
 
     const { bill, locked, paid, auto, pointsToRedeem } = await this.resolveBill(
       branchId,
@@ -1792,6 +1799,8 @@ export class OrdersService {
 
     let stockSkipped: { menuItemId: string; name: string; reason: string }[] =
       [];
+    let creditLimitOverridden = false;
+    let creditLimitApproverId: string | null = null;
     let settlement!: ReturnType<typeof settlePayments>;
     try {
       await this.prisma.$transaction(async (tx) => {
@@ -1896,6 +1905,102 @@ export class OrdersService {
           });
         }
 
+        let creditBalanceAfter = 0;
+        const creditAmount = round2(
+          settlement.payments
+            .filter((p) => p.method === 'CREDIT')
+            .reduce((sum, p) => sum + p.amount, 0),
+        );
+        if (creditAmount > 0 && effectiveCustomerId) {
+          // Serialize credit-limit decisions per customer. This row lock is
+          // held until the payment, ledger entry and balance update commit.
+          await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${effectiveCustomerId} AND "branchId" = ${branchId} FOR UPDATE`;
+          const creditCustomer = await tx.customer.findFirst({
+            where: { id: effectiveCustomerId, branchId },
+          });
+          if (!creditCustomer) {
+            throw new BadRequestException('Customer not found');
+          }
+          if (!creditCustomer.name?.trim() || !creditCustomer.phone?.trim()) {
+            throw new BadRequestException(
+              'Choose a customer (name and phone) to give credit.',
+            );
+          }
+          const alreadyOwed = Number(creditCustomer.creditBalance);
+          const limit =
+            creditCustomer.creditLimit === null
+              ? null
+              : Number(creditCustomer.creditLimit);
+          const nextBalance = round2(alreadyOwed + creditAmount);
+          if (limit !== null && nextBalance > limit) {
+            if (
+              !mayOverrideCreditLimit ||
+              !dto.creditOverrideApproverId ||
+              !dto.creditOverridePin
+            ) {
+              throw new BadRequestException(
+                `Credit limit of Rs ${limit.toFixed(2)} would be crossed (they already owe Rs ${alreadyOwed.toFixed(2)})`,
+              );
+            }
+            const approver = await verifyBranchManagerPin(
+              this.prisma,
+              this.audit,
+              {
+                restaurantId: branch.restaurantId,
+                branchId,
+                actorId: userId,
+                approverId: dto.creditOverrideApproverId,
+                pin: dto.creditOverridePin,
+                entity: 'Order',
+                entityId: orderId,
+                failAuditAction: 'order.credit_limit_override_pin_failed',
+              },
+            );
+            creditLimitOverridden = true;
+            creditLimitApproverId = approver.id;
+          }
+          await tx.customer.update({
+            where: { id: effectiveCustomerId },
+            data: { creditBalance: { increment: creditAmount } },
+          });
+          creditBalanceAfter = alreadyOwed;
+        }
+
+        const paymentsCreatedSeparately = creditAmount > 0 && !!effectiveCustomerId;
+        if (paymentsCreatedSeparately && effectiveCustomerId) {
+          const createdPayments: {
+            id: string;
+            method: string;
+            amount: Prisma.Decimal;
+          }[] = [];
+          for (const payment of paymentRows) {
+            createdPayments.push(
+              await tx.payment.create({
+                data: { ...payment, orderId },
+              }),
+            );
+          }
+          for (const payment of createdPayments.filter(
+            (p) => p.method === 'CREDIT',
+          )) {
+            creditBalanceAfter = round2(
+              creditBalanceAfter + Number(payment.amount),
+            );
+            await tx.creditEntry.create({
+              data: {
+                branchId,
+                customerId: effectiveCustomerId,
+                orderId,
+                paymentId: payment.id,
+                type: 'CHARGE',
+                amount: payment.amount,
+                balanceAfter: creditBalanceAfter,
+                createdById: userId,
+              },
+            });
+          }
+        }
+
         // The bill's figures are fixed by the first payment, whether or not
         // it settles the bill.
         const lockedFigures = locked
@@ -1919,10 +2024,14 @@ export class OrdersService {
               totalAmount: bill.totalDue,
             };
 
+        const paymentCreate = paymentsCreatedSeparately
+          ? {}
+          : { payments: { create: paymentRows } };
+
         if (!settlement.fullyPaid) {
           await tx.order.update({
             where: { id: orderId, status: 'OPEN' },
-            data: { ...lockedFigures, payments: { create: paymentRows } },
+            data: { ...lockedFigures, ...paymentCreate },
           });
           return;
         }
@@ -1989,9 +2098,9 @@ export class OrdersService {
           where: { id: orderId, status: 'OPEN' },
           data: {
             ...lockedFigures,
+            ...paymentCreate,
             status: 'PAID',
             billedAt: new Date(),
-            payments: { create: paymentRows },
           },
         });
         // Spain VERI*FACTU: the sale's fiscal record is written in this same transaction, so a sale
@@ -2064,6 +2173,26 @@ export class OrdersService {
             amount: p.amount,
             reference: p.reference ?? 'Already received',
           })),
+        },
+      });
+    }
+    const creditPaid = round2(
+      settlement.payments
+        .filter((p) => p.method === 'CREDIT')
+        .reduce((sum, p) => sum + p.amount, 0),
+    );
+    if (creditPaid > 0 && effectiveCustomerId) {
+      await this.audit.record({
+        userId,
+        action: 'customer.credit_charged',
+        entity: 'Customer',
+        entityId: effectiveCustomerId,
+        metadata: {
+          orderId,
+          orderNumber: updated.orderNumber,
+          amount: creditPaid,
+          limitOverridden: creditLimitOverridden,
+          ...(creditLimitApproverId ? { approverId: creditLimitApproverId } : {}),
         },
       });
     }
@@ -2296,7 +2425,7 @@ export class OrdersService {
       throw new BadRequestException('Only a paid order can be refunded');
     }
 
-    const refund = await this.prisma.$transaction(async (tx) => {
+    const refundResult = await this.prisma.$transaction(async (tx) => {
       // Row lock: bumping the order row here (rather than only reading it)
       // holds a Postgres row lock for the rest of this transaction, so a
       // second concurrent refund request on the same order blocks here
@@ -2331,6 +2460,54 @@ export class OrdersService {
         },
       });
       await this.verifactu.recordRefund(tx, orderId, created.id, dto.amount);
+
+      const creditPayments = await tx.payment.findMany({
+        where: { orderId, method: 'CREDIT' },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true, amount: true },
+      });
+      const creditPaid = round2(
+        creditPayments.reduce((sum, payment) => sum + Number(payment.amount), 0),
+      );
+      // Refunds are allocated against the original credit portion first,
+      // then against other tenders.
+      const previouslyRefundedCredit = Math.min(alreadyRefunded, creditPaid);
+      const creditRefundDue = round2(
+        Math.min(dto.amount, Math.max(0, creditPaid - previouslyRefundedCredit)),
+      );
+      let creditRefundApplied = 0;
+      if (order.customerId && creditRefundDue > 0) {
+        await tx.$queryRaw`SELECT "id" FROM "customers" WHERE "id" = ${order.customerId} AND "branchId" = ${branchId} FOR UPDATE`;
+        const customer = await tx.customer.findFirst({
+          where: { id: order.customerId, branchId },
+          select: { creditBalance: true },
+        });
+        if (!customer) throw new BadRequestException('Customer not found');
+        const balance = Number(customer.creditBalance);
+        creditRefundApplied = Math.min(balance, creditRefundDue);
+        if (creditRefundApplied > 0) {
+          const balanceAfter = round2(balance - creditRefundApplied);
+          await tx.customer.update({
+            where: { id: order.customerId },
+            data: { creditBalance: { decrement: creditRefundApplied } },
+          });
+          await tx.creditEntry.create({
+            data: {
+              branchId,
+              customerId: order.customerId,
+              orderId,
+              paymentId: creditPayments[0]?.id ?? null,
+              type: 'ADJUSTMENT',
+              amount: creditRefundApplied,
+              method: 'CREDIT',
+              reference: created.id,
+              note: 'Credit balance reduced for order refund',
+              balanceAfter,
+              createdById: userId,
+            },
+          });
+        }
+      }
 
       // Money-only refunds never touch stock. Stock comes back only for the
       // units the staff member says were physically returned, capped at what
@@ -2389,8 +2566,9 @@ export class OrdersService {
         });
       }
 
-      return created;
+      return { refund: created, creditRefundApplied };
     });
+    const refund = refundResult.refund;
 
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
 
@@ -2404,6 +2582,7 @@ export class OrdersService {
         amount: dto.amount,
         method: dto.method,
         reason: dto.reason,
+        creditBalanceReduced: refundResult.creditRefundApplied,
       },
     });
 
