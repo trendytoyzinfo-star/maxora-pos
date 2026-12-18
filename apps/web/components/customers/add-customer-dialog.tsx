@@ -22,9 +22,13 @@ export const PIN_RE = /^[A-Za-z0-9 -]{3,10}$/;
 export function AddCustomerDialog({
   branchId,
   onCreated,
+  requireNameAndPhone = false,
+  triggerLabel = "New customer",
 }: {
   branchId: string | null;
   onCreated?: (customer: Customer) => void;
+  requireNameAndPhone?: boolean;
+  triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
@@ -34,14 +38,20 @@ export function AddCustomerDialog({
   const [pincode, setPincode] = useState("");
   const [status, setStatus] = useState<"ACTIVE" | "INACTIVE">("ACTIVE");
   const [pinError, setPinError] = useState<string | null>(null);
+  const [creditReqError, setCreditReqError] = useState<string | null>(null);
   const createCustomer = useCreateCustomer(branchId);
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (requireNameAndPhone && (!name.trim() || !phone.trim())) {
+      setCreditReqError("Both name and phone number are required for credit.");
+      return;
+    }
+    setCreditReqError(null);
     if (pincode.trim() && !PIN_RE.test(pincode.trim())) return setPinError("Enter a valid PIN / postal code (3-10 letters or digits).");
     setPinError(null);
     createCustomer.mutate(
-      { name: name || undefined, phone: phone || undefined, email: email || undefined, address: address.trim() || undefined, pincode: pincode.trim() || undefined, status },
+      { name: name.trim() || undefined, phone: phone.trim() || undefined, email: email || undefined, address: address.trim() || undefined, pincode: pincode.trim() || undefined, status },
       {
         onSuccess: (customer) => {
           toast.success(`${name || "Customer"} added`);
@@ -62,19 +72,24 @@ export function AddCustomerDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button size="sm">New customer</Button>} />
+      <DialogTrigger render={<Button size="sm">{triggerLabel}</Button>} />
       <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-sm">
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>New customer</DialogTitle>
           </DialogHeader>
+          {creditReqError && (
+            <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive" role="alert">
+              {creditReqError}
+            </p>
+          )}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="c-name">Name</Label>
-            <Input id="c-name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+            <Label htmlFor="c-name">Name{requireNameAndPhone ? " *" : ""}</Label>
+            <Input id="c-name" required={requireNameAndPhone} value={name} onChange={(e) => setName(e.target.value)} autoFocus />
           </div>
           <div className="flex flex-col gap-2">
-            <Label htmlFor="c-phone">Phone</Label>
-            <Input id="c-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            <Label htmlFor="c-phone">Phone{requireNameAndPhone ? " *" : ""}</Label>
+            <Input id="c-phone" required={requireNameAndPhone} value={phone} onChange={(e) => setPhone(e.target.value)} />
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="c-email">Email</Label>

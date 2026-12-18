@@ -37,6 +37,38 @@ export const paymentMethodSchema = z.enum([
 ]);
 export type PaymentMethodDto = z.infer<typeof paymentMethodSchema>;
 
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethodDto, string> = {
+  CASH: "Cash",
+  CARD: "Card",
+  UPI: "UPI",
+  WALLET: "Wallet",
+  BANK_TRANSFER: "Bank transfer",
+  GIFT_CARD: "Gift card",
+  STORE_CREDIT: "Store credit",
+  CREDIT: "Credit",
+  OTHER: "Other",
+};
+
+export function formatPaymentMethodLabel(method: string): string {
+  return (PAYMENT_METHOD_LABELS as Record<string, string>)[method] ?? method;
+}
+
+export function formatPaymentPlainAmount(value: number | string): string {
+  const num = typeof value === "string" ? Number(value) : value;
+  if (!Number.isFinite(num)) return "0";
+  const rounded = Math.round((num + Number.EPSILON) * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2);
+}
+
+export function formatPaymentSplitSummary(
+  payments: ReadonlyArray<{ method: string; amount: number | string }>,
+  separator = " \u00b7 ",
+): string {
+  return payments
+    .map((p) => `${formatPaymentMethodLabel(p.method)} ${formatPaymentPlainAmount(p.amount)}`)
+    .join(separator);
+}
+
 export const creditReceiptSchema = z.object({
   amount: z.coerce.number().positive(),
   method: z.enum(["CASH", "CARD", "UPI", "BANK_TRANSFER", "OTHER"]),

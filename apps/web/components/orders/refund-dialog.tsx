@@ -24,7 +24,7 @@ import { useGatewayRefund, useOrderGatewayPayments } from "@/hooks/use-payment-g
 import { fromMinorUnits } from "@/lib/money-units";
 import { api, ApiError } from "@/lib/api";
 
-const METHODS: PaymentMethodDto[] = ["CASH", "CARD", "UPI", "OTHER", "STORE_CREDIT"];
+const METHODS: PaymentMethodDto[] = ["CASH", "CARD", "UPI", "CREDIT", "OTHER", "STORE_CREDIT"];
 
 export function RefundDialog({
   branchId,

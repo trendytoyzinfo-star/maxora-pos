@@ -10,6 +10,9 @@
 // too; only which rows get printed differs.
 
 import {
+  formatPaymentMethodLabel,
+  formatPaymentPlainAmount,
+  formatPaymentSplitSummary,
   resolveTaxIdLabel,
   resolveTaxLabel,
   TAX_REGIME_PRESETS,
@@ -241,11 +244,23 @@ export function buildReceiptEscPosJob({
   if (order.payments.length > 0) {
     w.rule();
     for (const p of order.payments) {
-      w.row(`Paid (${p.method})`, money(p.amount));
+      w.row(`Paid (${formatPaymentMethodLabel(p.method)})`, money(p.amount));
       if (p.tendered != null && p.changeGiven != null && p.changeGiven > 0) {
         w.row(`  Received`, money(p.tendered));
         w.row(`  Change`, money(p.changeGiven));
       }
+    }
+    if (order.payments.length > 1) {
+      w.text(formatPaymentSplitSummary(order.payments, ' - '));
+    }
+    const creditDue = order.payments
+      .filter((p) => p.method === 'CREDIT')
+      .reduce((sum, p) => sum + Number(p.amount), 0);
+    if (creditDue > 0) {
+      w.text(
+        `Credit Rs ${formatPaymentPlainAmount(creditDue)} due - ${order.customer?.name ?? 'Customer'}`,
+        { bold: true },
+      );
     }
   }
   if (order.amountPaid !== undefined && order.balanceDue !== undefined) {

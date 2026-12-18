@@ -16,6 +16,9 @@
 import { qrSvg } from '../verifactu/verifactu.qr';
 import type { ReceiptVerifactu } from './escpos-receipt';
 import {
+  formatPaymentMethodLabel,
+  formatPaymentPlainAmount,
+  formatPaymentSplitSummary,
   resolveTaxIdLabel,
   resolveTaxLabel,
   TAX_REGIME_PRESETS,
@@ -188,7 +191,7 @@ export function buildReceiptHtml({
 
   const paymentRows = order.payments.flatMap((p) => {
     const rows = [
-      `<tr><td>Paid (${esc(p.method)})</td><td class="num">${money(p.amount)}</td></tr>`,
+      `<tr><td>Paid (${esc(formatPaymentMethodLabel(p.method))})</td><td class="num">${money(p.amount)}</td></tr>`,
     ];
     if (p.tendered != null && p.changeGiven != null && p.changeGiven > 0) {
       rows.push(
@@ -198,6 +201,19 @@ export function buildReceiptHtml({
     }
     return rows;
   });
+  if (order.payments.length > 1) {
+    paymentRows.push(
+      `<tr><td colspan="2" class="sub">${esc(formatPaymentSplitSummary(order.payments))}</td></tr>`,
+    );
+  }
+  const creditDue = order.payments
+    .filter((p) => p.method === 'CREDIT')
+    .reduce((sum, p) => sum + Number(p.amount), 0);
+  if (creditDue > 0) {
+    paymentRows.push(
+      `<tr><td colspan="2"><strong>Credit Rs ${esc(formatPaymentPlainAmount(creditDue))} due - ${esc(order.customer?.name ?? 'Customer')}</strong></td></tr>`,
+    );
+  }
   const settlementRows =
     order.amountPaid !== undefined && order.balanceDue !== undefined
       ? `<hr class="rule"><table class="totals">

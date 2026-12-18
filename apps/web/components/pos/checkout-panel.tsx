@@ -1,6 +1,11 @@
 "use client";
 
-import { kitchenProgress, type PaymentMethodDto } from "@maxora/types";
+import {
+  formatPaymentMethodLabel,
+  formatPaymentSplitSummary,
+  kitchenProgress,
+  type PaymentMethodDto,
+} from "@maxora/types";
 import {
   ArrowLeft,
   Banknote,
@@ -9,10 +14,12 @@ import {
   CreditCard,
   MoreHorizontal,
   Pencil,
+  Plus,
   Printer,
   QrCode,
   Send,
   Split,
+  Trash2,
   Users,
 } from "lucide-react";
 import Link from "next/link";
@@ -32,10 +39,11 @@ import { Label } from "@/components/ui/label";
 import { QueryError } from "@/components/ui/query-error";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
-import type { Customer } from "@/hooks/use-customers";
+import { useCustomerCredit, type Customer } from "@/hooks/use-customers";
 import {
   useBillPreview,
   useCheckoutOrder,
+  useComplimentaryApprovers,
   useOrder,
   useSendToKitchen,
   type BillPreview,
@@ -77,6 +85,40 @@ const PART_METHODS: { key: PaymentMethodDto; label: string }[] = [
   { key: "UPI", label: "UPI" },
   { key: "OTHER", label: "Other" },
 ];
+
+const ALL_PAYMENT_METHODS: { key: PaymentMethodDto; label: string }[] = [
+  { key: "CASH", label: "Cash" },
+  { key: "CARD", label: "Card" },
+  { key: "UPI", label: "UPI" },
+  { key: "CREDIT", label: "Credit" },
+  { key: "WALLET", label: "Wallet" },
+  { key: "BANK_TRANSFER", label: "Bank transfer" },
+  { key: "GIFT_CARD", label: "Gift card" },
+  { key: "STORE_CREDIT", label: "Store credit" },
+  { key: "OTHER", label: "Other" },
+];
+
+type PayMode = "SINGLE" | "PART" | "CREDIT" | "SPLIT";
+
+interface SplitLine {
+  id: string;
+  method: PaymentMethodDto;
+  amountText: string;
+  cashReceivedText: string;
+  cashEdited: boolean;
+  reference: string;
+}
+
+function makeSplitLine(method: PaymentMethodDto, amountText = ""): SplitLine {
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    method,
+    amountText,
+    cashReceivedText: amountText,
+    cashEdited: false,
+    reference: "",
+  };
+}
 
 function useDebounced<T>(value: T, ms = 300): T {
   const [debounced, setDebounced] = useState(value);
@@ -127,10 +169,13 @@ export function CheckoutPanel({
     : orderSnapshot;
 
   const [method, setMethod] = useState<PaymentMethodDto>("CASH");
+  const [payMode, setPayMode] = useState<PayMode>("SINGLE");
   const [cashReceivedText, setCashReceivedText] = useState("");
   const [cashEdited, setCashEdited] = useState(false);
   const [partAmountText, setPartAmountText] = useState("");
-  const [partPaymentMode, setPartPaymentMode] = useState(false);
+  const [splitLines, setSplitLines] = useState<SplitLine[]>(() => [makeSplitLine("CASH")]);
+  const [creditOverrideApproverId, setCreditOverrideApproverId] = useState("");
+  const [creditOverridePin, setCreditOverridePin] = useState("");
   const [reference, setReference] = useState("");
   const [tipAmount, setTipAmount] = useState(() =>
     Number(orderSnapshot.tipAmount) > 0 ? String(Number(orderSnapshot.tipAmount)) : "0",
@@ -143,16 +188,26 @@ export function CheckoutPanel({
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
+  const partPaymentMode = payMode === "PART";
+  const creditMode = payMode === "CREDIT";
+  const splitMode = payMode === "SPLIT";
+
   const checkout = useCheckoutOrder(branchId);
   const sendToKitchen = useSendToKitchen(branchId);
   const printUsb = usePrintOrderUsb(branchId);
   const printKot = usePrintKot(branchId);
-
+  const { data: customerCredit } = useCustomerCredit(branchId, customer?.id ?? null);
   const { note, clear: clearNote, toast } = useNoteToast();
   const canCancelRole = useCanCancelOrders();
   const { data: me } = useCurrentUser();
   const canEditRole = hasPermission(me?.user, "orders.edit");
   const canDiscount = hasPermission(me?.user, "discounts.apply");
+  const canOverrideCreditLimit =
+    hasPermission(me?.user, "discounts.unlimited") || hasPermission(me?.user, "orders.reopen");
+  const { data: approvers = [] } = useComplimentaryApprovers(
+    branchId,
+    (creditMode || splitMode) && canOverrideCreditLimit,
+  );
   const [cancelOpen, setCancelOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [completed, setCompleted] = useState<CheckoutResult | null>(null);
@@ -203,42 +258,132 @@ export function CheckoutPanel({
 
   // Keep "Cash received" prefilled with total due while the cashier hasn't typed another amount.
   useEffect(() => {
-    if (!cashEdited && !partPaymentMode && method === "CASH" && !alreadyPaid) {
+    if (!cashEdited && payMode === "SINGLE" && method === "CASH" && !alreadyPaid) {
       setCashReceivedText(remainingDue > 0 ? String(remainingDue) : "0");
     }
-  }, [remainingDue, cashEdited, partPaymentMode, method, alreadyPaid]);
+  }, [remainingDue, cashEdited, payMode, method, alreadyPaid]);
+
+  // Default manager approver for credit-limit override if needed.
+  useEffect(() => {
+    if (!creditOverrideApproverId && approvers.length > 0) {
+      setCreditOverrideApproverId(approvers[0].id);
+    }
+  }, [creditOverrideApproverId, approvers]);
 
   const effectiveAmountText = alreadyPaid
     ? ""
     : partPaymentMode
       ? partAmountText
-      : method === "CASH"
+      : payMode === "SINGLE" && method === "CASH"
         ? cashReceivedText
         : "";
   const entered = parseMoney(effectiveAmountText);
-  const plan = alreadyPaid
-    ? {
-        valid: remainingDue > 0 || giftCardApplied > 0,
-        applied: remainingDue,
-        tendered: undefined,
-        change: 0,
-        balanceAfter: 0,
-        partial: false,
-        clamped: false,
+  const plan =
+    alreadyPaid || creditMode
+      ? {
+          valid: remainingDue > 0 || giftCardApplied > 0,
+          applied: remainingDue,
+          tendered: undefined,
+          change: 0,
+          balanceAfter: 0,
+          partial: false,
+          clamped: false,
+        }
+      : planPayment({ remaining: remainingDue, entered, method });
+
+  // Split payment line analysis
+  const splitAnalysis = useMemo(() => {
+    if (!splitMode) {
+      return {
+        paid: 0,
+        remaining: remainingDue,
+        creditTotal: 0,
+        totalCashChange: 0,
+        allLinesValid: true,
+        cashShortError: false,
+      };
+    }
+    let paid = 0;
+    let creditTotal = 0;
+    let totalCashChange = 0;
+    let allLinesValid = splitLines.length > 0;
+    let cashShortError = false;
+    for (const line of splitLines) {
+      const amt = parseMoney(line.amountText);
+      if (amt === null || !Number.isFinite(amt) || amt <= 0) {
+        allLinesValid = false;
+        continue;
       }
-    : planPayment({ remaining: remainingDue, entered, method });
+      paid = round2(paid + amt);
+      if (line.method === "CREDIT") {
+        creditTotal = round2(creditTotal + amt);
+      }
+      if (line.method === "CASH" && !alreadyPaid && line.cashEdited) {
+        const received = parseMoney(line.cashReceivedText);
+        if (received === null || !Number.isFinite(received) || received < amt) {
+          cashShortError = true;
+          allLinesValid = false;
+        } else if (received > amt) {
+          totalCashChange = round2(totalCashChange + (received - amt));
+        }
+      }
+    }
+    return {
+      paid,
+      remaining: round2(remainingDue - paid),
+      creditTotal,
+      totalCashChange,
+      allLinesValid,
+      cashShortError,
+    };
+  }, [splitMode, splitLines, remainingDue, alreadyPaid]);
+
+  const creditAmountNow = creditMode
+    ? remainingDue
+    : splitMode
+      ? splitAnalysis.creditTotal
+      : partPaymentMode && method === "CREDIT"
+        ? plan.applied
+        : 0;
+  const creditAlreadyOwed = customerCredit
+    ? Number(customerCredit.creditBalance)
+    : Number(customer?.creditBalance ?? 0);
+  const creditLimit = customerCredit
+    ? customerCredit.creditLimit
+    : customer?.creditLimit !== undefined && customer?.creditLimit !== null
+      ? Number(customer.creditLimit)
+      : null;
+  const customerValidForCredit =
+    !!customer && Boolean(customer.name?.trim()) && Boolean(customer.phone?.trim());
+  const creditMissingCustomer = creditAmountNow > 0 && !customerValidForCredit;
+  const creditLimitCrossed =
+    creditAmountNow > 0 &&
+    !creditMissingCustomer &&
+    creditLimit !== null &&
+    round2(creditAlreadyOwed + creditAmountNow) > creditLimit;
+  const creditOverrideReady =
+    !creditLimitCrossed ||
+    (canOverrideCreditLimit && !!creditOverrideApproverId && creditOverridePin.trim().length >= 4);
 
   // Standard Cash mode must cover the full remaining due unless Part payment mode is chosen.
   const cashShortInFullMode =
-    !alreadyPaid && !partPaymentMode && method === "CASH" && plan.valid && plan.partial;
+    !alreadyPaid && payMode === "SINGLE" && method === "CASH" && plan.valid && plan.partial;
   const partAmountMissing = partPaymentMode && (!partAmountText.trim() || !plan.valid);
+  const splitReady =
+    splitMode &&
+    splitAnalysis.allLinesValid &&
+    !splitAnalysis.cashShortError &&
+    splitAnalysis.remaining === 0 &&
+    (remainingDue > 0 || giftCardApplied > 0);
   const canCompletePayment =
     !checkout.isPending &&
     !!bill &&
     !repricing &&
-    plan.valid &&
-    !cashShortInFullMode &&
-    !partAmountMissing;
+    !creditMissingCustomer &&
+    creditOverrideReady &&
+    (splitMode
+      ? splitReady
+      : plan.valid && !cashShortInFullMode && !partAmountMissing);
 
   const split = Math.max(1, Math.floor(Number(splitCount) || 1));
 
@@ -247,7 +392,7 @@ export function CheckoutPanel({
   const upiVpa = settings?.restaurant.upiVpa;
   const upiName = settings?.restaurant.upiPayeeName || settings?.restaurant.name;
   const upiUri =
-    method !== "UPI" || alreadyPaid || !upiVpa || !(upiAmount > 0)
+    payMode !== "SINGLE" || method !== "UPI" || alreadyPaid || !upiVpa || !(upiAmount > 0)
       ? null
       : buildUpiUri({
           vpa: upiVpa,
@@ -375,7 +520,7 @@ export function CheckoutPanel({
   const handleToggleAlreadyPaid = (checked: boolean) => {
     setAlreadyPaid(checked);
     if (checked) {
-      setPartPaymentMode(false);
+      if (payMode === "PART" || payMode === "CREDIT") setPayMode("SINGLE");
       setPartAmountText("");
       if (!reference.trim()) setReference("Already received");
     } else if (reference === "Already received") {
@@ -390,16 +535,85 @@ export function CheckoutPanel({
     }
   };
 
+  const handleEnterSplitMode = () => {
+    setMoreOpen(false);
+    setPayMode("SPLIT");
+    setSplitLines([
+      makeSplitLine("CASH", remainingDue > 0 ? String(remainingDue) : ""),
+    ]);
+  };
+
+  const handleAddSplitLine = () => {
+    const rem = Math.max(0, round2(splitAnalysis.remaining));
+    const used = new Set(splitLines.map((l) => l.method));
+    const nextMethod =
+      (["UPI", "CARD", "CREDIT", "CASH", "OTHER"] as PaymentMethodDto[]).find((m) => !used.has(m)) ??
+      "CASH";
+    setSplitLines((prev) => [
+      ...prev,
+      makeSplitLine(nextMethod, rem > 0 ? String(rem) : ""),
+    ]);
+  };
+
+  const handleUpdateSplitLine = (id: string, patch: Partial<SplitLine>) => {
+    setSplitLines((prev) =>
+      prev.map((l) => {
+        if (l.id !== id) return l;
+        const next = { ...l, ...patch };
+        if (patch.amountText !== undefined && !next.cashEdited) {
+          next.cashReceivedText = patch.amountText;
+        }
+        if (patch.method === "CASH" && !next.cashEdited) {
+          next.cashReceivedText = next.amountText;
+        }
+        return next;
+      }),
+    );
+  };
+
+  const handleFillRemaining = (id: string) => {
+    const otherPaid = splitLines.reduce((sum, l) => {
+      if (l.id === id) return sum;
+      const amt = parseMoney(l.amountText);
+      return amt && Number.isFinite(amt) && amt > 0 ? round2(sum + amt) : sum;
+    }, 0);
+    const fill = Math.max(0, round2(remainingDue - otherPaid));
+    handleUpdateSplitLine(id, {
+      amountText: fill > 0 ? String(fill) : "",
+      ...(splitLines.find((l) => l.id === id)?.cashEdited ? {} : { cashReceivedText: fill > 0 ? String(fill) : "" }),
+    });
+  };
+
   const handleCheckout = () => {
     if (!bill || repricing || !canCompletePayment) return;
     const trimmedRef = reference.trim();
-    const payments =
-      plan.applied > 0
+    const payments = splitMode
+      ? splitLines.flatMap((l) => {
+          const amt = parseMoney(l.amountText);
+          if (!amt || !Number.isFinite(amt) || amt <= 0) return [];
+          const received = l.cashEdited ? parseMoney(l.cashReceivedText) : null;
+          const lineRef = l.reference.trim();
+          return [
+            {
+              method: l.method,
+              amount: amt,
+              ...(l.method === "CASH" && !alreadyPaid && received && received > amt
+                ? { tendered: received }
+                : {}),
+              ...(lineRef
+                ? { reference: lineRef }
+                : alreadyPaid
+                  ? { reference: "Already received" }
+                  : {}),
+            },
+          ];
+        })
+      : plan.applied > 0
         ? [
             {
-              method,
+              method: creditMode ? ("CREDIT" as const) : method,
               amount: plan.applied,
-              ...(!alreadyPaid && plan.tendered ? { tendered: plan.tendered } : {}),
+              ...(!alreadyPaid && !creditMode && plan.tendered ? { tendered: plan.tendered } : {}),
               ...(trimmedRef
                 ? { reference: trimmedRef }
                 : alreadyPaid
@@ -418,6 +632,12 @@ export function CheckoutPanel({
       payments,
       allowPartial: partPaymentMode && plan.partial ? true : undefined,
       alreadyPaid: alreadyPaid || undefined,
+      ...(creditLimitCrossed && creditOverrideReady
+        ? {
+            creditOverrideApproverId,
+            creditOverridePin: creditOverridePin.trim(),
+          }
+        : {}),
     };
     checkout.mutate(
       { orderId: order.id, dto: { ...dto, requestId: requestIdFor(dto) } },
@@ -425,14 +645,21 @@ export function CheckoutPanel({
         onSuccess: (result) => {
           attempt.current = null;
           setPartAmountText("");
+          setCreditOverridePin("");
           if (result.settlement.fullyPaid) {
             setCompleted(result);
             void printCompletedBill(result);
-            publishDisplay({ kind: "paid", total: Number(result.totalAmount), method });
+            const paidLabel =
+              result.payments?.length
+                ? formatPaymentSplitSummary(result.payments)
+                : creditMode
+                  ? "CREDIT"
+                  : method;
+            publishDisplay({ kind: "paid", total: Number(result.totalAmount), method: paidLabel });
             playPaymentReceived(formatCurrency(result.totalAmount));
             toast.success(alreadyPaid ? "Marked as paid" : "Payment recorded");
           } else {
-            setPartPaymentMode(false);
+            setPayMode("SINGLE");
             toast.success(
               `Part payment of ${formatCurrency(result.settlement.amountPaid)} recorded — ${formatCurrency(result.settlement.balanceDue)} still due`,
             );
@@ -446,7 +673,11 @@ export function CheckoutPanel({
   if (completed) {
     const isComp = completed.isComplimentary;
     const paymentMethods =
-      completed.payments?.map((p) => p.method).join(", ") || (isComp ? "Complimentary" : method);
+      completed.payments && completed.payments.length > 0
+        ? formatPaymentSplitSummary(completed.payments)
+        : isComp
+          ? "Complimentary"
+          : formatPaymentMethodLabel(creditMode ? "CREDIT" : method);
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-border bg-card p-6 text-center">
         <StatusNote note={note} onClear={clearNote} className="w-full text-start" />
@@ -520,13 +751,19 @@ export function CheckoutPanel({
 
   const completeButtonText = checkout.isPending
     ? "Processing…"
-    : alreadyPaid
+    : alreadyPaid && !splitMode
       ? "Mark as paid"
-      : partPaymentMode
-        ? `Record partial payment · ${formatCurrency(plan.applied)}`
-        : plan.change > 0
-          ? `Complete payment · change ${formatCurrency(plan.change)}`
-          : `Complete payment · ${formatCurrency(remainingDue)}`;
+      : creditMode
+        ? `Charge credit · ${formatCurrency(remainingDue)}`
+        : splitMode
+          ? splitAnalysis.totalCashChange > 0
+            ? `Complete payment · change ${formatCurrency(splitAnalysis.totalCashChange)}`
+            : `Complete payment · ${formatCurrency(remainingDue)}`
+          : partPaymentMode
+            ? `Record partial payment · ${formatCurrency(plan.applied)}`
+            : plan.change > 0
+              ? `Complete payment · change ${formatCurrency(plan.change)}`
+              : `Complete payment · ${formatCurrency(remainingDue)}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -778,13 +1015,13 @@ export function CheckoutPanel({
               <Label>Payment method</Label>
               <div className="grid grid-cols-4 gap-2">
                 {PRIMARY_METHODS.map(({ key, label, Icon }) => {
-                  const active = !partPaymentMode && method === key;
+                  const active = payMode === "SINGLE" && method === key;
                   return (
                     <button
                       key={key}
                       type="button"
                       onClick={() => {
-                        setPartPaymentMode(false);
+                        setPayMode("SINGLE");
                         handleSelectMethod(key);
                       }}
                       className={cn(
@@ -808,7 +1045,7 @@ export function CheckoutPanel({
                     onClick={() => setMoreOpen((v) => !v)}
                     className={cn(
                       "flex h-full w-full flex-col items-center justify-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-medium transition-colors",
-                      partPaymentMode || moreOpen
+                      payMode !== "SINGLE" || moreOpen
                         ? "border-primary bg-primary/10 text-foreground shadow-sm"
                         : "border-border text-muted-foreground hover:bg-secondary hover:text-foreground",
                     )}
@@ -828,11 +1065,15 @@ export function CheckoutPanel({
                       <button
                         type="button"
                         role="menuitem"
-                        disabled
-                        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-xs text-muted-foreground opacity-60 cursor-not-allowed"
+                        disabled={alreadyPaid}
+                        onClick={() => {
+                          setMoreOpen(false);
+                          setAlreadyPaid(false);
+                          setPayMode("CREDIT");
+                        }}
+                        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         <span>Credit (udhaar): customer needed</span>
-                        <Badge variant="outline" className="text-[10px]">coming next</Badge>
                       </button>
                       <button
                         type="button"
@@ -841,7 +1082,7 @@ export function CheckoutPanel({
                         onClick={() => {
                           setMoreOpen(false);
                           setAlreadyPaid(false);
-                          setPartPaymentMode(true);
+                          setPayMode("PART");
                           setPartAmountText("");
                         }}
                         className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
@@ -851,11 +1092,10 @@ export function CheckoutPanel({
                       <button
                         type="button"
                         role="menuitem"
-                        disabled
-                        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-xs text-muted-foreground opacity-60 cursor-not-allowed"
+                        onClick={handleEnterSplitMode}
+                        className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-secondary"
                       >
                         <span>Split payment: cash + UPI + card</span>
-                        <Badge variant="outline" className="text-[10px]">coming next</Badge>
                       </button>
                     </div>
                   )}
@@ -865,6 +1105,353 @@ export function CheckoutPanel({
           )}
 
           {/* 3. Method details */}
+          {remainingDue > 0 && creditMode && (
+            <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">Credit (udhaar) · full bill</span>
+                <button
+                  type="button"
+                  onClick={() => setPayMode("SINGLE")}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Back to cash/card/UPI
+                </button>
+              </div>
+              <CustomerPicker
+                branchId={branchId}
+                customer={customer}
+                onSelect={setCustomer}
+                requireNameAndPhone
+                addTriggerLabel="+ New customer"
+              />
+              {creditMissingCustomer && (
+                <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive" role="alert">
+                  {customer && (!customer.name?.trim() || !customer.phone?.trim())
+                    ? "Customer must have both a name and phone number to give credit."
+                    : "Choose a customer to give credit."}
+                </p>
+              )}
+              {!creditMissingCustomer && customer && (
+                <div className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      Owes <strong className="text-foreground">{formatCurrency(creditAlreadyOwed)}</strong>
+                      {creditLimit !== null ? (
+                        <>
+                          {" "}· limit <strong className="text-foreground">{formatCurrency(creditLimit)}</strong>
+                        </>
+                      ) : (
+                        <> · no limit</>
+                      )}
+                    </span>
+                    <span className="font-medium text-foreground">
+                      After bill: {formatCurrency(round2(creditAlreadyOwed + creditAmountNow))}
+                    </span>
+                  </div>
+                  {creditLimitCrossed && creditLimit !== null && (
+                    <div className="flex flex-col gap-2 border-t border-border/70 pt-2">
+                      <p className="font-medium text-destructive" role="alert">
+                        Credit limit of Rs {creditLimit.toFixed(2)} would be crossed (they already owe Rs {creditAlreadyOwed.toFixed(2)})
+                      </p>
+                      {canOverrideCreditLimit && approvers.length > 0 && (
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="credit-override-approver" className="text-[11px] text-muted-foreground">
+                              Manager override
+                            </Label>
+                            <select
+                              id="credit-override-approver"
+                              value={creditOverrideApproverId}
+                              onChange={(e) => setCreditOverrideApproverId(e.target.value)}
+                              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                            >
+                              {approvers.map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name} ({a.roleName})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <Label htmlFor="credit-override-pin" className="text-[11px] text-muted-foreground">
+                              Manager PIN
+                            </Label>
+                            <Input
+                              id="credit-override-pin"
+                              type="password"
+                              inputMode="numeric"
+                              placeholder="Enter PIN to override"
+                              value={creditOverridePin}
+                              onChange={(e) => setCreditOverridePin(e.target.value)}
+                              className="h-8 text-xs"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {remainingDue > 0 && splitMode && (
+            <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-foreground">Payment lines</span>
+                <button
+                  type="button"
+                  onClick={() => setPayMode("SINGLE")}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  Back to single payment
+                </button>
+              </div>
+
+              <div className="flex max-h-72 flex-col gap-2.5 overflow-y-auto pe-1">
+                {splitLines.map((line, index) => {
+                  const lineAmt = parseMoney(line.amountText);
+                  const cashRec = parseMoney(line.cashReceivedText);
+                  const lineChange =
+                    line.method === "CASH" &&
+                    !alreadyPaid &&
+                    line.cashEdited &&
+                    lineAmt &&
+                    cashRec &&
+                    cashRec > lineAmt
+                      ? round2(cashRec - lineAmt)
+                      : 0;
+                  const cashRecShort =
+                    line.method === "CASH" &&
+                    !alreadyPaid &&
+                    line.cashEdited &&
+                    lineAmt &&
+                    (cashRec === null || !Number.isFinite(cashRec) || cashRec < lineAmt);
+                  return (
+                    <div
+                      key={line.id}
+                      className="flex flex-col gap-2 rounded-xl border border-border bg-card p-2.5"
+                    >
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label={`Payment line ${index + 1} method`}
+                          value={line.method}
+                          onChange={(e) =>
+                            handleUpdateSplitLine(line.id, {
+                              method: e.target.value as PaymentMethodDto,
+                            })
+                          }
+                          className="h-9 min-w-[110px] rounded-md border border-input bg-background px-2 text-xs font-medium"
+                        >
+                          {ALL_PAYMENT_METHODS.map((m) => (
+                            <option key={m.key} value={m.key}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                        <Input
+                          aria-label={`Payment line ${index + 1} amount`}
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="0.01"
+                          placeholder="Amount"
+                          value={line.amountText}
+                          onChange={(e) =>
+                            handleUpdateSplitLine(line.id, { amountText: e.target.value })
+                          }
+                          className="h-9 w-28 flex-1 text-sm tabular-nums"
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="xs"
+                          onClick={() => handleFillRemaining(line.id)}
+                          className="h-8 px-2 text-[11px] text-primary"
+                        >
+                          Fill remaining
+                        </Button>
+                        {index > 0 && (
+                          <button
+                            type="button"
+                            aria-label="Remove payment line"
+                            onClick={() =>
+                              setSplitLines((prev) => prev.filter((item) => item.id !== line.id))
+                            }
+                            className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+
+                      {line.method === "CASH" && !alreadyPaid && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+                          <Label className="text-[11px] text-muted-foreground">Cash received</Label>
+                          <Input
+                            aria-label={`Payment line ${index + 1} cash received`}
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="0.01"
+                            value={line.cashReceivedText}
+                            onChange={(e) =>
+                              handleUpdateSplitLine(line.id, {
+                                cashReceivedText: e.target.value,
+                                cashEdited: true,
+                              })
+                            }
+                            className="h-8 w-28 text-xs tabular-nums"
+                          />
+                          {lineChange > 0 && (
+                            <span className="text-xs font-semibold text-success tabular-nums">
+                              Change to give back: {formatCurrency(lineChange)}
+                            </span>
+                          )}
+                          {cashRecShort && (
+                            <span className="text-[11px] text-destructive">
+                              Cash received must be at least {formatCurrency(lineAmt)}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {(line.method === "CARD" ||
+                        line.method === "UPI" ||
+                        line.method === "BANK_TRANSFER") && (
+                        <Input
+                          aria-label={`Payment line ${index + 1} reference`}
+                          placeholder={
+                            line.method === "CARD"
+                              ? "Card ref / last 4 (optional)"
+                              : line.method === "UPI"
+                                ? "UPI ref / UTR (optional)"
+                                : "Bank ref (optional)"
+                          }
+                          value={line.reference}
+                          onChange={(e) =>
+                            handleUpdateSplitLine(line.id, { reference: e.target.value })
+                          }
+                          className="h-8 text-xs"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddSplitLine}
+                className="w-full justify-center text-xs"
+              >
+                <Plus className="me-1.5 h-3.5 w-3.5" />
+                Add another payment
+              </Button>
+
+              {splitAnalysis.creditTotal > 0 && (
+                <div className="flex flex-col gap-2 border-t border-border/70 pt-2">
+                  <Label className="text-xs font-medium text-foreground">
+                    Customer for credit ({formatCurrency(splitAnalysis.creditTotal)})
+                  </Label>
+                  <CustomerPicker
+                    branchId={branchId}
+                    customer={customer}
+                    onSelect={setCustomer}
+                    requireNameAndPhone
+                    addTriggerLabel="+ New customer"
+                  />
+                  {creditMissingCustomer && (
+                    <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive" role="alert">
+                      {customer && (!customer.name?.trim() || !customer.phone?.trim())
+                        ? "Customer must have both a name and phone number to give credit."
+                        : "Choose a customer to give credit."}
+                    </p>
+                  )}
+                  {!creditMissingCustomer && customer && (
+                    <div className="flex flex-col gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-muted-foreground">
+                          Owes <strong className="text-foreground">{formatCurrency(creditAlreadyOwed)}</strong>
+                          {creditLimit !== null ? (
+                            <>
+                              {" "}· limit <strong className="text-foreground">{formatCurrency(creditLimit)}</strong>
+                            </>
+                          ) : (
+                            <> · no limit</>
+                          )}
+                        </span>
+                        <span className="font-medium text-foreground">
+                          After bill: {formatCurrency(round2(creditAlreadyOwed + splitAnalysis.creditTotal))}
+                        </span>
+                      </div>
+                      {creditLimitCrossed && creditLimit !== null && (
+                        <div className="flex flex-col gap-2 border-t border-border/70 pt-2">
+                          <p className="font-medium text-destructive" role="alert">
+                            Credit limit of Rs {creditLimit.toFixed(2)} would be crossed (they already owe Rs {creditAlreadyOwed.toFixed(2)})
+                          </p>
+                          {canOverrideCreditLimit && approvers.length > 0 && (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <select
+                                aria-label="Manager override approver"
+                                value={creditOverrideApproverId}
+                                onChange={(e) => setCreditOverrideApproverId(e.target.value)}
+                                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                              >
+                                {approvers.map((a) => (
+                                  <option key={a.id} value={a.id}>
+                                    {a.name} ({a.roleName})
+                                  </option>
+                                ))}
+                              </select>
+                              <Input
+                                aria-label="Manager PIN override"
+                                type="password"
+                                inputMode="numeric"
+                                placeholder="Manager PIN to override"
+                                value={creditOverridePin}
+                                onChange={(e) => setCreditOverridePin(e.target.value)}
+                                className="h-8 text-xs"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-1 rounded-lg border border-border bg-card px-3 py-2 text-xs tabular-nums">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Total due</span>
+                  <span className="font-medium text-foreground">{formatCurrency(remainingDue)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Paid</span>
+                  <span className="font-medium text-foreground">{formatCurrency(splitAnalysis.paid)}</span>
+                </div>
+                <div className="flex justify-between border-t border-border/60 pt-1 text-sm font-semibold">
+                  <span>Remaining</span>
+                  <span
+                    className={cn(
+                      splitAnalysis.remaining === 0 ? "text-success" : "text-warning",
+                    )}
+                  >
+                    {formatCurrency(splitAnalysis.remaining)}
+                  </span>
+                </div>
+                {splitAnalysis.remaining < 0 && (
+                  <p className="text-[11px] text-destructive">
+                    Paid total exceeds bill due. Use Cash received on a Cash line for change.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {remainingDue > 0 && partPaymentMode && (
             <div className="flex flex-col gap-3 rounded-xl border border-primary/30 bg-primary/5 p-3.5">
               <div className="flex items-center justify-between gap-2">
@@ -872,7 +1459,7 @@ export function CheckoutPanel({
                 <button
                   type="button"
                   onClick={() => {
-                    setPartPaymentMode(false);
+                    setPayMode("SINGLE");
                     setPartAmountText("");
                   }}
                   className="text-xs font-medium text-primary hover:underline"
@@ -930,10 +1517,10 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {remainingDue > 0 && !partPaymentMode && alreadyPaid && (
+          {remainingDue > 0 && payMode === "SINGLE" && alreadyPaid && (
             <div className="flex flex-col gap-2 rounded-xl border border-border bg-secondary/20 p-3.5">
               <p className="text-xs text-muted-foreground">
-                Customer paid earlier — full {formatCurrency(remainingDue)} will be recorded under {method} without cash drawer change.
+                Customer paid earlier — full {formatCurrency(remainingDue)} will be recorded under {formatPaymentMethodLabel(method)} without cash drawer change.
               </p>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="already-paid-ref" className="text-xs text-muted-foreground">
@@ -949,7 +1536,7 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {remainingDue > 0 && !partPaymentMode && !alreadyPaid && method === "CASH" && (
+          {remainingDue > 0 && payMode === "SINGLE" && !alreadyPaid && method === "CASH" && (
             <div className="flex flex-col gap-2.5">
               <div className="flex items-center justify-between">
                 <Label htmlFor="cash-received">Cash received</Label>
@@ -1010,7 +1597,7 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {remainingDue > 0 && !partPaymentMode && !alreadyPaid && (method === "CARD" || method === "UPI") && (
+          {remainingDue > 0 && payMode === "SINGLE" && !alreadyPaid && (method === "CARD" || method === "UPI") && (
             <div className="flex flex-col gap-2">
               <Label htmlFor="pay-reference" className="text-xs text-muted-foreground">
                 {method === "CARD" ? "Card reference (optional)" : "UPI transaction reference (optional)"}
@@ -1024,7 +1611,7 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {method === "UPI" && !alreadyPaid && remainingDue > 0 && (
+          {payMode === "SINGLE" && method === "UPI" && !alreadyPaid && remainingDue > 0 && (
             <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-white p-4">
               {upiUri ? (
                 <>
@@ -1079,7 +1666,7 @@ export function CheckoutPanel({
                     disabled={alreadyPaid}
                     onClick={() => {
                       setAlreadyPaid(false);
-                      setPartPaymentMode(true);
+                      setPayMode("PART");
                       setPartAmountText(String(round2(remainingDue / split)));
                     }}
                   >

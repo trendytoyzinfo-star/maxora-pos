@@ -10,10 +10,14 @@ export function CustomerPicker({
   branchId,
   customer,
   onSelect,
+  requireNameAndPhone = false,
+  addTriggerLabel = "New customer",
 }: {
   branchId: string | null;
   customer: Customer | null;
   onSelect: (customer: Customer | null) => void;
+  requireNameAndPhone?: boolean;
+  addTriggerLabel?: string;
 }) {
   const [search, setSearch] = useState("");
   const { data: matches } = useCustomers(branchId, search.length >= 2 ? search : undefined);
@@ -45,7 +49,12 @@ export function CustomerPicker({
         onChange={(e) => setSearch(e.target.value)}
         className="flex-1"
       />
-      <AddCustomerDialog branchId={branchId} onCreated={(c) => onSelect(c)} />
+      <AddCustomerDialog
+        branchId={branchId}
+        onCreated={(c) => onSelect(c)}
+        requireNameAndPhone={requireNameAndPhone}
+        triggerLabel={addTriggerLabel}
+      />
       {search.length >= 2 && matches && matches.length > 0 && (
         <div className="absolute top-full z-10 mt-1 w-full rounded-lg border border-border bg-card shadow-md">
           {matches.slice(0, 5).map((m) => (

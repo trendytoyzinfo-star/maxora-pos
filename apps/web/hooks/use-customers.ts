@@ -19,7 +19,37 @@ export interface Customer {
   marketingOptOut?: boolean;
   loyaltyPoints: number;
   walletBalance: string;
+  creditLimit?: string | null;
+  creditBalance?: string;
   createdAt: string;
+}
+
+export interface CreditLedgerEntry {
+  id: string;
+  orderId: string | null;
+  orderNumber: string | null;
+  type: "CHARGE" | "RECEIPT" | "ADJUSTMENT";
+  method: string | null;
+  amount: number;
+  balanceAfter: number;
+  reference: string | null;
+  note: string | null;
+  date: string;
+  who: { id: string; name: string } | null;
+}
+
+export interface CustomerCreditSummary {
+  customerId: string;
+  creditBalance: number;
+  creditLimit: number | null;
+  balance: number;
+  limit: number | null;
+  entries: CreditLedgerEntry[];
+  data: CreditLedgerEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
 }
 
 export interface CustomerAddress {
@@ -41,12 +71,66 @@ export interface CustomerDetail extends Customer {
   giftCards: { id: string; code: string; balance: string; initialValue: string }[];
 }
 
-export function useCustomers(branchId: string | null, search?: string) {
+export function useCustomers(branchId: string | null, search?: string, onlyOwing?: boolean) {
   return useQuery({
-    queryKey: ["customers", branchId, search],
-    queryFn: () =>
-      api.get<Customer[]>(`/customers?branchId=${branchId}${search ? `&search=${search}` : ""}`),
+    queryKey: ["customers", branchId, search, onlyOwing ?? false],
+    queryFn: () => {
+      const params = new URLSearchParams({ branchId: branchId ?? "" });
+      if (search) params.set("search", search);
+      if (onlyOwing) params.set("onlyOwing", "true");
+      return api.get<Customer[]>(`/customers?${params.toString()}`);
+    },
     enabled: !!branchId,
+  });
+}
+
+export function useCustomerCredit(
+  branchId: string | null,
+  customerId: string | null,
+  page = 1,
+  pageSize = 25,
+) {
+  return useQuery({
+    queryKey: ["customers", branchId, "credit", customerId, page, pageSize],
+    queryFn: () =>
+      api.get<CustomerCreditSummary>(
+        `/customers/${customerId}/credit?branchId=${branchId}&page=${page}&pageSize=${pageSize}`,
+      ),
+    enabled: !!branchId && !!customerId,
+  });
+}
+
+export function useReceiveCredit(branchId: string | null, customerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (dto: {
+      amount: number;
+      method: "CASH" | "CARD" | "UPI" | "BANK_TRANSFER" | "OTHER";
+      reference?: string;
+      note?: string;
+      receivedAt?: string;
+    }) => api.post(`/customers/${customerId}/credit/receipts?branchId=${branchId}`, dto),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId] });
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId, "detail", customerId] });
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId, "credit", customerId] });
+    },
+  });
+}
+
+export function useSetCreditLimit(branchId: string | null, customerId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (creditLimit: number | null) =>
+      api.put<{ creditLimit: number | null; creditBalance: number }>(
+        `/customers/${customerId}/credit-limit?branchId=${branchId}`,
+        { creditLimit },
+      ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId] });
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId, "detail", customerId] });
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId, "credit", customerId] });
+    },
   });
 }
 

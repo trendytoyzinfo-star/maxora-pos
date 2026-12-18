@@ -410,7 +410,11 @@ export function useRefundOrder(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, dto }: { orderId: string; dto: RefundDto }) =>
       api.post(`/orders/${orderId}/refund?branchId=${branchId}`, dto),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["dashboard", "summary", branchId] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["orders"] });
+      queryClient.invalidateQueries({ queryKey: ["customers", branchId] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard", "summary", branchId] });
+    },
   });
 }
 
