@@ -32,9 +32,24 @@ export const paymentMethodSchema = z.enum([
   "BANK_TRANSFER",
   "GIFT_CARD",
   "STORE_CREDIT",
+  "CREDIT",
   "OTHER",
 ]);
 export type PaymentMethodDto = z.infer<typeof paymentMethodSchema>;
+
+export const creditReceiptSchema = z.object({
+  amount: z.coerce.number().positive(),
+  method: z.enum(["CASH", "CARD", "UPI", "BANK_TRANSFER", "OTHER"]),
+  reference: z.string().trim().max(120).optional(),
+  note: z.string().trim().max(500).optional(),
+  receivedAt: z.string().datetime().default(() => new Date().toISOString()),
+});
+export type CreditReceiptDto = z.infer<typeof creditReceiptSchema>;
+
+export const creditLimitSchema = z.object({
+  creditLimit: z.number().min(0).nullable(),
+});
+export type CreditLimitDto = z.infer<typeof creditLimitSchema>;
 
 export const cartItemModifierSchema = z.object({
   modifierId: z.string(),

@@ -20,6 +20,7 @@ const META: Record<string, { label: string; Icon: LucideIcon }> = {
   BANK_TRANSFER: { label: "Bank", Icon: Building2 },
   GIFT_CARD: { label: "Gift card", Icon: Gift },
   STORE_CREDIT: { label: "Store credit", Icon: Undo2 },
+  CREDIT: { label: "Credit", Icon: CreditCard },
   OTHER: { label: "Other", Icon: Wallet },
 };
 

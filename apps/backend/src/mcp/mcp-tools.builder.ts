@@ -51,6 +51,7 @@ const PAYMENT_METHOD_VALUES = [
   'BANK_TRANSFER',
   'GIFT_CARD',
   'STORE_CREDIT',
+  'CREDIT',
   'OTHER',
 ] as const;
 

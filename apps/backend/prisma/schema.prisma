@@ -151,6 +151,7 @@ model Branch {
   documents         Document[]
   verifactuSettings VerifactuSettings?
   verifactuRecords  VerifactuRecord[]
+  creditEntries     CreditEntry[]
 
   name      String
   address   String?
@@ -374,9 +375,10 @@ model User {
   branches      UserBranch[]
   waiterTables  Table[]        @relation("TableWaiter")
   ordersCreated Order[]        @relation("OrderCreatedBy")
-  auditLogs     AuditLog[]
-  refundsIssued Refund[]
-  notifications Notification[] @relation("NotificationRecipient")
+  auditLogs            AuditLog[]
+  refundsIssued        Refund[]
+  creditEntriesCreated CreditEntry[] @relation("CreditEntryCreatedBy")
+  notifications        Notification[] @relation("NotificationRecipient")
   posDevices    PosDevice[]
   deviceTokens  DeviceToken[]
 
@@ -1489,10 +1491,13 @@ model Customer {
   referralCode    String? @unique
   // Opted out of marketing messages; excluded from every campaign audience.
   marketingOptOut Boolean @default(false)
-  walletBalance   Decimal @default(0) @db.Decimal(12, 2) // store credit
+  walletBalance   Decimal  @default(0) @db.Decimal(12, 2) // store credit
+  creditLimit     Decimal? @db.Decimal(12, 2)
+  creditBalance   Decimal  @default(0) @db.Decimal(12, 2)
 
   createdAt        DateTime          @default(now())
   orders           Order[]
+  creditEntries    CreditEntry[]
   giftCards        GiftCard[]
   addresses        CustomerAddress[]
   referralsMade    Referral[]        @relation("ReferralReferrer")
@@ -1760,6 +1765,7 @@ model Order {
   items               OrderItem[]
   kots                Kot[]
   payments            Payment[]
+  creditEntries       CreditEntry[]
   giftCardRedemptions GiftCardRedemption[]
   refunds             Refund[]
 
@@ -1917,7 +1923,14 @@ enum PaymentMethod {
   BANK_TRANSFER
   GIFT_CARD
   STORE_CREDIT
+  CREDIT
   OTHER
+}
+
+enum CreditEntryType {
+  CHARGE
+  RECEIPT
+  ADJUSTMENT
 }
 
 // ---------------------------------------------------------------------------
@@ -2006,10 +2019,40 @@ model Payment {
   // double-tapped request records its payments once.
   clientRequestId String?
   createdAt       DateTime      @default(now())
+  creditEntries   CreditEntry[]
 
   @@unique([orderId, clientRequestId])
   @@index([orderId])
   @@map("payments")
+}
+
+model CreditEntry {
+  id       String @id @default(cuid())
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  customerId String
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+
+  orderId String?
+  order   Order?  @relation(fields: [orderId], references: [id], onDelete: SetNull)
+
+  paymentId String?
+  payment   Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  type         CreditEntryType
+  amount       Decimal         @db.Decimal(12, 2)
+  method       PaymentMethod?
+  reference    String?
+  note         String?
+  balanceAfter Decimal         @db.Decimal(12, 2)
+  createdById  String?
+  createdBy    User?           @relation("CreditEntryCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime        @default(now())
+
+  @@index([customerId, createdAt])
+  @@index([branchId, createdAt])
+  @@map("credit_entries")
 }
 
 model Refund {
