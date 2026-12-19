@@ -1,7 +1,24 @@
 "use client";
 
-import { Minus, Plus, ReceiptText, ShoppingCart, Trash2, X } from "lucide-react";
+import {
+  Banknote,
+  ChevronDown,
+  CreditCard,
+  MoreHorizontal,
+  Minus,
+  Plus,
+  Printer,
+  QrCode,
+  Send,
+  ShoppingCart,
+  Split,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { PaymentMethodDto } from "@maxora/types";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -12,6 +29,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { CartLine } from "@/components/pos/cart-line";
+import type { CheckoutIntent } from "@/components/pos/checkout-panel";
 import { CustomerPicker } from "@/components/pos/customer-picker";
 import { SavedAddressPicker } from "@/components/pos/saved-address-picker";
 import { DiscountDialog, type DiscountOfferState } from "@/components/pos/discount-dialog";
@@ -21,6 +39,23 @@ import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useDisplaySettings } from "@/hooks/use-settings";
 import { formatCurrency } from "@/lib/format";
 import { round2, subtotalOf } from "@/lib/pricing-preview";
+import { cn } from "@/lib/utils";
+
+const PRIMARY: { key: PaymentMethodDto; label: string; Icon: typeof Banknote }[] = [
+  { key: "CASH", label: "Cash", Icon: Banknote },
+  { key: "CARD", label: "Card", Icon: CreditCard },
+  { key: "UPI", label: "UPI", Icon: QrCode },
+];
+const OTHER_LABEL: Partial<Record<PaymentMethodDto, string>> = {
+  WALLET: "Wallet",
+  BANK_TRANSFER: "Bank transfer",
+  OTHER: "Other",
+};
+const MORE_MODES: { mode: "CREDIT" | "PART" | "SPLIT"; title: string; sub: string }[] = [
+  { mode: "CREDIT", title: "Credit", sub: "Customer owes the money (udhaar)" },
+  { mode: "PART", title: "Part payment", sub: "Pay some now, the rest later" },
+  { mode: "SPLIT", title: "Split", sub: "Cash + UPI + Card on one bill" },
+];
 
 export type PosOrderType = "DINE_IN" | "TAKEAWAY" | "DELIVERY";
 export interface DeliveryDetails {
@@ -39,7 +74,7 @@ export function CartPanel({
   onIncrement,
   onDecrement,
   onRemove,
-  onSubmit,
+  onAction,
   isSubmitting,
   existingOrderNumber,
   existingOrderTotal,
@@ -52,8 +87,6 @@ export function CartPanel({
   checkingTable = false,
   delivery,
   onDeliveryChange,
-  scheduledFor,
-  onScheduledForChange,
   branchId = null,
   customer,
   onCustomerChange,
@@ -69,7 +102,8 @@ export function CartPanel({
   onIncrement: (key: string) => void;
   onDecrement: (key: string) => void;
   onRemove: (key: string) => void;
-  onSubmit: () => void;
+  /** One tap on a payment-area button. The page creates the bill and runs it. */
+  onAction: (intent: CheckoutIntent) => void;
   isSubmitting: boolean;
   existingOrderNumber?: string;
   existingOrderTotal?: number;
@@ -84,8 +118,6 @@ export function CartPanel({
   checkingTable?: boolean;
   delivery: DeliveryDetails;
   onDeliveryChange: (d: DeliveryDetails) => void;
-  scheduledFor: string;
-  onScheduledForChange: (v: string) => void;
   branchId?: string | null;
   customer: Customer | null;
   onCustomerChange: (customer: Customer | null) => void;
@@ -106,12 +138,30 @@ export function CartPanel({
   const deliveryReady =
     orderType !== "DELIVERY" ||
     (delivery.address.trim().length >= 5 && delivery.pincode.trim().length >= 3 && delivery.phone.trim().length >= 6);
+  const [method, setMethod] = useState<PaymentMethodDto>("CASH");
+  const [paid, setPaid] = useState(true);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const moreRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [moreOpen]);
   const canProceed =
     (lines.length > 0 || (!!existingOrderNumber && !!onViewExistingOrder)) &&
     (orderType !== "DINE_IN" || !!tableId || !!existingOrderNumber) &&
     (lines.length === 0 || deliveryReady) &&
     !isSubmitting &&
     !checkingTable;
+
+  const isPrimary = method === "CASH" || method === "CARD" || method === "UPI";
+  const run = (intent: CheckoutIntent) => {
+    if (!canProceed) return;
+    onAction(intent);
+  };
 
   return (
     <div className="flex h-full min-w-0 flex-col gap-3 overflow-x-hidden">
@@ -179,17 +229,6 @@ export function CartPanel({
             />
           </div>
         </div>
-      )}
-
-      {orderType !== "DINE_IN" && !existingOrderNumber && (
-        <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-          Schedule for later (optional)
-          <Input
-            type="datetime-local"
-            value={scheduledFor}
-            onChange={(e) => onScheduledForChange(e.target.value)}
-          />
-        </label>
       )}
 
       {checkingTable && (
@@ -295,7 +334,7 @@ export function CartPanel({
         )}
       </div>
 
-      <div className="flex flex-col gap-3 border-t border-border pt-3">
+      <div className="flex flex-col gap-2.5 border-t border-border pt-3">
         <DiscountDialog
           offers={offers}
           onOffersChange={onOffersChange}
@@ -306,33 +345,152 @@ export function CartPanel({
           locked={false}
           requireDiscountReason={settings?.restaurant.requireDiscountReason ?? false}
         />
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">Subtotal (incl. tax)</span>
-          <span className="font-semibold tabular-nums text-foreground">
-            {formatCurrency(combinedSubtotal)}
-          </span>
+
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-4">
+            <label className={cn("flex items-center gap-2 text-sm font-medium", canProceed ? "cursor-pointer" : "cursor-not-allowed opacity-50")}>
+              <Checkbox
+                checked={false}
+                disabled={!canProceed}
+                onCheckedChange={(checked) => {
+                  if (checked) run({ method, openComplimentary: true });
+                }}
+              />
+              <span>Complimentary</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
+              <Checkbox checked={paid} onCheckedChange={(checked) => setPaid(Boolean(checked))} />
+              <span>Paid</span>
+            </label>
+          </div>
+          <div className="flex items-baseline gap-2 text-sm">
+            <span className="text-muted-foreground">Total</span>
+            <span className="text-lg font-bold tabular-nums text-foreground">{formatCurrency(proceedTotal)}</span>
+          </div>
         </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-medium text-muted-foreground">Payment method</span>
+          <div className="grid grid-cols-4 gap-2">
+            {PRIMARY.map(({ key, label, Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setMethod(key)}
+                className={cn(
+                  "flex h-11 items-center justify-center gap-1.5 rounded-xl border px-2 text-xs font-semibold transition-colors",
+                  method === key
+                    ? "border-primary bg-primary/10 text-foreground shadow-sm"
+                    : "border-border text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {label}
+              </button>
+            ))}
+            <div ref={moreRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((v) => !v)}
+                className={cn(
+                  "flex h-11 w-full items-center justify-center gap-1 rounded-xl border px-2 text-xs font-semibold transition-colors",
+                  moreOpen || !isPrimary
+                    ? "border-primary bg-primary/10 text-foreground shadow-sm"
+                    : "border-border text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                <span className="truncate">{isPrimary ? "More" : OTHER_LABEL[method] ?? "More"}</span>
+                <ChevronDown className="h-3 w-3 shrink-0" />
+              </button>
+              {moreOpen && (
+                <div
+                  role="menu"
+                  className="absolute bottom-full end-0 z-30 mb-1.5 w-72 rounded-xl border border-border bg-card p-1.5 shadow-lg"
+                >
+                  {MORE_MODES.map((m) => (
+                    <button
+                      key={m.mode}
+                      type="button"
+                      role="menuitem"
+                      disabled={!canProceed}
+                      onClick={() => {
+                        setMoreOpen(false);
+                        run({ method, payMode: m.mode });
+                      }}
+                      className="flex w-full flex-col items-start rounded-lg px-3 py-2 text-start hover:bg-secondary disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <span className="text-xs font-semibold text-foreground">{m.title}</span>
+                      <span className="text-[11px] text-muted-foreground">{m.sub}</span>
+                    </button>
+                  ))}
+                  <div className="my-1 border-t border-border" />
+                  <p className="px-3 pb-1 pt-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+                    OTHER METHODS
+                  </p>
+                  {(Object.keys(OTHER_LABEL) as PaymentMethodDto[]).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setMethod(k);
+                      }}
+                      className="flex w-full items-center rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-secondary"
+                    >
+                      {OTHER_LABEL[k]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 whitespace-nowrap px-2 text-xs"
+            disabled={!canProceed}
+            onClick={() => run({ method, autoRun: "sendKitchen" })}
+          >
+            <Send className="me-1 h-3.5 w-3.5 shrink-0" />
+            Send to kitchen
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 whitespace-nowrap px-2 text-xs"
+            disabled={!canProceed}
+            onClick={() => run({ method, autoRun: "kot" })}
+          >
+            <Printer className="me-1 h-3.5 w-3.5 shrink-0" />
+            KOT print
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 whitespace-nowrap px-2 text-xs"
+            disabled={!canProceed}
+            onClick={() => run({ method, openSplit: true })}
+          >
+            <Split className="me-1 h-3.5 w-3.5 shrink-0" />
+            Split bill
+          </Button>
+        </div>
+
         <Button
           className="h-12 w-full text-base font-semibold"
           disabled={!canProceed}
-          onClick={() => {
-            if (lines.length === 0 && onViewExistingOrder) {
-              onViewExistingOrder();
-              return;
-            }
-            onSubmit();
-          }}
+          onClick={() => run({ method, autoRun: paid ? "pay" : "printUnpaid" })}
         >
-          {isSubmitting
-            ? "Preparing bill…"
-            : lines.length === 0 && existingOrderNumber
-              ? `Proceed to bill #${existingOrderNumber} · ${formatCurrency(proceedTotal)}`
-              : `Proceed to bill · ${formatCurrency(proceedTotal)}`}
+          <Printer className="me-2 h-4 w-4" />
+          {isSubmitting ? "Please wait…" : `Print bill · ${formatCurrency(proceedTotal)}`}
         </Button>
-        <p className="flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
-          <ReceiptText className="h-3.5 w-3.5" aria-hidden />
-          Send to kitchen and KOT are on the bill screen
-        </p>
       </div>
     </div>
   );

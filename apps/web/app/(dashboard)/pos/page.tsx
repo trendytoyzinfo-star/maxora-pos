@@ -6,7 +6,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { BranchNotice } from "@/components/layout/branch-notice";
 import { cartLineKey, portionText, type CartLine, type Portion } from "@/components/pos/cart-line";
 import { CartPanel, type DeliveryDetails, type PosOrderType } from "@/components/pos/cart-panel";
-import { CheckoutPanel } from "@/components/pos/checkout-panel";
+import { CheckoutPanel, type CheckoutIntent } from "@/components/pos/checkout-panel";
 import {
   createInitialDiscountOfferState,
   type DiscountOfferState,
@@ -59,7 +59,6 @@ function PosPageInner() {
   const [lines, setLines] = useState<CartLine[]>([]);
   const [orderType, setOrderType] = useState<PosOrderType>(preselectedTableId ? "DINE_IN" : "TAKEAWAY");
   const [delivery, setDelivery] = useState<DeliveryDetails>({ address: "", pincode: "", phone: "" });
-  const [scheduledFor, setScheduledFor] = useState("");
   const [tableId, setTableIdRaw] = useState(preselectedTableId);
   const [drafts, setDrafts] = useState<Drafts<CartLine>>({});
   const setTableId = (next: string) => {
@@ -77,6 +76,7 @@ function PosPageInner() {
   const [pickerItem, setPickerItem] = useState<MenuItem | null>(null);
   const [activeOrder, setActiveOrder] = useState<CreatedOrder | null>(null);
   const [activeCustomer, setActiveCustomer] = useState<OpenOrder["customer"]>(null);
+  const [checkoutIntent, setCheckoutIntent] = useState<CheckoutIntent | null>(null);
 
   const [seenPreselected, setSeenPreselected] = useState(preselectedTableId);
   if (preselectedTableId !== seenPreselected) {
@@ -178,8 +178,9 @@ function PosPageInner() {
 
   const removeLine = (key: string) => setLines((prev) => prev.filter((l) => l.key !== key));
 
-  // "Proceed to bill": creates or updates the order without sending to kitchen.
-  const handleSubmit = () => {
+  // Creates or updates the order (not sent to the kitchen yet), then opens the bill screen
+  // with the action the cashier tapped (Print bill, Send to kitchen, ...).
+  const handleSubmit = (intent?: CheckoutIntent) => {
     if (checkingTable || submitInProgress.current) return;
     submitInProgress.current = true;
     const sentTableId = tableId;
@@ -205,6 +206,7 @@ function PosPageInner() {
             setDrafts((d) => clearDraft(d, sentTableId));
             setHeldOrderTarget(null);
             setActiveCustomer(existingOrder.customer ?? activeCustomer);
+            setCheckoutIntent(intent ?? null);
             setActiveOrder(order);
             setLines([]);
             setCartOpen(true);
@@ -225,15 +227,13 @@ function PosPageInner() {
         customerId: activeCustomer?.id,
         sendToKitchen: false,
         ...(orderType === "DELIVERY" ? { delivery } : {}),
-        ...(orderType !== "DINE_IN" && scheduledFor
-          ? { scheduledFor: new Date(scheduledFor).toISOString() }
-          : {}),
         items,
       },
       {
         onSuccess: (order) => {
           submitInProgress.current = false;
           setDrafts((d) => clearDraft(d, sentTableId));
+          setCheckoutIntent(intent ?? null);
           setActiveOrder(order);
           setLines([]);
           setCartOpen(true);
@@ -246,13 +246,23 @@ function PosPageInner() {
     );
   };
 
-  const viewExistingOrder = () => {
+  const viewExistingOrder = (intent?: CheckoutIntent) => {
     if (existingOrder) {
+      setCheckoutIntent(intent ?? null);
       setActiveCustomer(existingOrder.customer);
       setActiveOrder(existingOrder);
       setHeldOrderTarget(null);
       setCartOpen(true);
     }
+  };
+
+  // One tap on the cart panel's payment area (Print bill, Send to kitchen, ...).
+  const handleCartAction = (intent: CheckoutIntent) => {
+    if (lines.length === 0 && existingOrder) {
+      viewExistingOrder(intent);
+      return;
+    }
+    handleSubmit(intent);
   };
 
   const handleHoldAddItems = (order: OpenOrder) => {
@@ -277,6 +287,7 @@ function PosPageInner() {
 
   const handleHoldBillAndPay = (order: OpenOrder) => {
     submitInProgress.current = false;
+    setCheckoutIntent(null);
     setLines([]);
     setOffers(createInitialDiscountOfferState());
     setHeldOrderTarget(null);
@@ -306,6 +317,7 @@ function PosPageInner() {
       status: activeOrder.status,
       customer: activeCustomer ?? null,
     };
+    setCheckoutIntent(null);
     setActiveOrder(null);
     setLines([]);
     setCartOpen(false);
@@ -319,6 +331,7 @@ function PosPageInner() {
 
   const resetForNewOrder = () => {
     submitInProgress.current = false;
+    setCheckoutIntent(null);
     setActiveOrder(null);
     setHeldOrderTarget(null);
     setCartOpen(false);
@@ -328,7 +341,6 @@ function PosPageInner() {
     setTableIdRaw("");
     setActiveCustomer(null);
     setDelivery({ address: "", pincode: "", phone: "" });
-    setScheduledFor("");
   };
 
   const handleTablePick = (table: RestaurantTable) => setTableId(table.id);
@@ -367,7 +379,9 @@ function PosPageInner() {
       {activeOrder ? (
         <div className="min-h-0 flex-1">
           <CheckoutPanel
+            key={activeOrder.id}
             order={activeOrder}
+            intent={checkoutIntent ?? undefined}
             branchId={branchId}
             orderType={orderType}
             offers={offers}
@@ -390,7 +404,7 @@ function PosPageInner() {
           />
         </Card>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(420px,43%)]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[minmax(0,1fr)_minmax(460px,46%)]">
           <div className="flex min-h-0 min-w-0 flex-col gap-3">
             <Card className="min-h-0 flex-1 overflow-hidden p-3 sm:p-5">
               <ProductGrid branchId={branchId} onSelect={handleSelect} />
@@ -426,12 +440,12 @@ function PosPageInner() {
               onIncrement={(key) => updateQuantity(key, 1)}
               onDecrement={(key) => updateQuantity(key, -1)}
               onRemove={removeLine}
-              onSubmit={handleSubmit}
+              onAction={handleCartAction}
               isSubmitting={createOrder.isPending || addOrderItems.isPending}
               existingOrderNumber={existingOrder?.orderNumber}
               existingOrderTotal={existingOrder ? Number(existingOrder.totalAmount) : undefined}
               existingOrderItemCount={existingOrder?.items?.reduce((s, i) => s + i.quantity, 0)}
-              onViewExistingOrder={existingOrder ? viewExistingOrder : undefined}
+              onViewExistingOrder={existingOrder ? () => viewExistingOrder() : undefined}
               onClearTargetOrder={
                 heldOrderTarget
                   ? () => {
@@ -446,8 +460,6 @@ function PosPageInner() {
               checkingTable={checkingTable}
               delivery={delivery}
               onDeliveryChange={setDelivery}
-              scheduledFor={scheduledFor}
-              onScheduledForChange={setScheduledFor}
               branchId={branchId}
               customer={activeCustomer}
               onCustomerChange={setActiveCustomer}

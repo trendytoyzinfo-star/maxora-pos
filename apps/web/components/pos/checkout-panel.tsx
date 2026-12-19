@@ -9,9 +9,9 @@ import {
 import {
   ArrowLeft,
   Banknote,
-  CheckCircle2,
   ChevronDown,
   CreditCard,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -100,6 +100,16 @@ const ALL_PAYMENT_METHODS: { key: PaymentMethodDto; label: string }[] = [
 
 type PayMode = "SINGLE" | "PART" | "CREDIT" | "SPLIT";
 
+/** What the POS screen wants this bill screen to do as soon as it opens. */
+export interface CheckoutIntent {
+  /** pay = record payment and print; printUnpaid = print bill only; sendKitchen = send + KOT, then close; kot = send + KOT, stay. */
+  autoRun?: "pay" | "printUnpaid" | "sendKitchen" | "kot";
+  method?: PaymentMethodDto;
+  payMode?: "CREDIT" | "PART" | "SPLIT";
+  openSplit?: boolean;
+  openComplimentary?: boolean;
+}
+
 interface SplitLine {
   id: string;
   method: PaymentMethodDto;
@@ -137,6 +147,7 @@ export function CheckoutPanel({
   offers,
   onOffersChange,
   initialCustomer = null,
+  intent,
   onAddMore,
   onDone,
   onNotify,
@@ -148,6 +159,7 @@ export function CheckoutPanel({
   offers: DiscountOfferState;
   onOffersChange: (update: (current: DiscountOfferState) => DiscountOfferState) => void;
   initialCustomer?: Customer | null;
+  intent?: CheckoutIntent;
   onAddMore: () => void;
   onDone: () => void;
   onNotify?: (kind: "success" | "info" | "error", message: string) => void;
@@ -168,23 +180,29 @@ export function CheckoutPanel({
       }
     : orderSnapshot;
 
-  const [method, setMethod] = useState<PaymentMethodDto>("CASH");
-  const [payMode, setPayMode] = useState<PayMode>("SINGLE");
+  const [method, setMethod] = useState<PaymentMethodDto>(intent?.method ?? "CASH");
+  const [payMode, setPayMode] = useState<PayMode>(intent?.payMode ?? "SINGLE");
   const [cashReceivedText, setCashReceivedText] = useState("");
   const [cashEdited, setCashEdited] = useState(false);
   const [partAmountText, setPartAmountText] = useState("");
-  const [splitLines, setSplitLines] = useState<SplitLine[]>(() => [makeSplitLine("CASH")]);
+  const [splitLines, setSplitLines] = useState<SplitLine[]>(() => [
+    makeSplitLine("CASH", intent?.payMode === "SPLIT" ? String(Number(orderSnapshot.totalAmount) || "") : ""),
+  ]);
   const [creditOverrideApproverId, setCreditOverrideApproverId] = useState("");
   const [creditOverridePin, setCreditOverridePin] = useState("");
   const [reference, setReference] = useState("");
   const [tipAmount, setTipAmount] = useState(() =>
     Number(orderSnapshot.tipAmount) > 0 ? String(Number(orderSnapshot.tipAmount)) : "0",
   );
-  const [splitOpen, setSplitOpen] = useState(false);
-  const [splitCount, setSplitCount] = useState("1");
+  const [splitOpen, setSplitOpen] = useState(!!intent?.openSplit);
+  const [splitCount, setSplitCount] = useState(intent?.openSplit ? "2" : "1");
   const [customer, setCustomer] = useState<Customer | null>(initialCustomer);
   const [alreadyPaid, setAlreadyPaid] = useState(false);
-  const [complimentaryOpen, setComplimentaryOpen] = useState(false);
+  const [complimentaryOpen, setComplimentaryOpen] = useState(!!intent?.openComplimentary);
+  const [payNow, setPayNow] = useState(true);
+  const [finishing, setFinishing] = useState(false);
+  const [autoOver, setAutoOver] = useState(false);
+  const autoStarted = useRef(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement>(null);
 
@@ -210,8 +228,6 @@ export function CheckoutPanel({
   );
   const [cancelOpen, setCancelOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
-  const [completed, setCompleted] = useState<CheckoutResult | null>(null);
-  const [billPrinted, setBillPrinted] = useState(false);
   const { data: settings } = useDisplaySettings(branchId);
 
   // Close the "More" payment menu on outside click.
@@ -403,11 +419,11 @@ export function CheckoutPanel({
         });
 
   useEffect(() => {
-    if (completed) return;
+    if (finishing) return;
     if (upiUri) {
       publishDisplay({ kind: "upi", total: upiAmount, uri: upiUri, payee: upiName || "" });
     }
-  }, [upiUri, upiAmount, upiName, completed]);
+  }, [upiUri, upiAmount, upiName, finishing]);
 
   const attempt = useRef<{ key: string; id: string } | null>(null);
   const billPrintStarted = useRef(false);
@@ -443,28 +459,52 @@ export function CheckoutPanel({
     }
   };
 
+  const notify = (kind: "success" | "info" | "error", message: string) => {
+    if (onNotify) onNotify(kind, message);
+    else toast[kind](message);
+  };
+
   const printCompletedBill = async (paidOrder: CheckoutResult) => {
-    if (!paidOrder.settlement.fullyPaid || billPrintStarted.current) return;
+    if ((!paidOrder.settlement.fullyPaid && !paidOrder.isComplimentary) || billPrintStarted.current) return;
     billPrintStarted.current = true;
     const hasCash = paidOrder.payments?.some((p) => p.method === "CASH") ?? false;
     const printed =
       (await printBillThermal(paidOrder.id, hasCash)) || (await printReceipt(paidOrder.id));
-    setBillPrinted(printed);
     if (!printed) {
-      toast.error("Payment recorded, but the bill could not be printed. Reprint from Orders.");
+      notify("error", "Payment saved, but the bill could not be printed. Reprint it from Orders.");
     }
   };
 
-  const handlePrintUnpaidBill = async () => {
-    if (!branchId) return;
+  // Payment is saved: print the bill, then clear the POS for the next order. No success screen.
+  const finishPaid = async (paidOrder: CheckoutResult, label: string) => {
+    setFinishing(true);
+    publishDisplay({
+      kind: "paid",
+      total: Number(paidOrder.totalAmount),
+      method: paidOrder.isComplimentary ? "COMPLIMENTARY" : label,
+    });
+    playPaymentReceived(formatCurrency(paidOrder.totalAmount));
+    await Promise.race([printCompletedBill(paidOrder), new Promise((r) => setTimeout(r, 2500))]);
+    notify("success", `Bill #${order.orderNumber} · ${label}`);
+    onDone();
+  };
+
+  const handlePrintUnpaidBill = async (): Promise<boolean> => {
+    if (!branchId) return false;
     const printed =
       (await printBillThermal(order.id, false, billQueryAdj)) ||
       (await printReceipt(order.id, billQueryAdj));
-    if (printed) toast.success(`Bill #${order.orderNumber} sent to printer`);
-    else toast.error("Could not print bill");
+    if (printed) notify("success", `Bill #${order.orderNumber} printed. Payment is pending, find it in Hold orders.`);
+    else notify("error", "Could not print the bill");
+    return printed;
   };
 
-  const handleSendToKitchen = async () => {
+  const handlePrintUnpaidThenDone = async () => {
+    const printed = await handlePrintUnpaidBill();
+    if (printed) onDone();
+  };
+
+  const handleSendToKitchen = async (opts?: { stay?: boolean }) => {
     if (!branchId || sendToKitchen.isPending) return;
     try {
       const res = await sendToKitchen.mutateAsync(order.id);
@@ -487,16 +527,14 @@ export function CheckoutPanel({
         const msg = kotPrinted
           ? `Bill #${order.orderNumber} sent to kitchen. Find it in Hold orders`
           : `Bill #${order.orderNumber} sent to kitchen. Find it in Hold orders (KOT print unavailable).`;
-        if (onNotify) onNotify(kotPrinted ? "success" : "info", msg);
-        else if (kotPrinted) toast.success(msg);
-        else toast.info(msg);
+        notify(kotPrinted ? "success" : "info", msg);
       } else {
-        const msg = `Bill #${order.orderNumber} sent to kitchen. Find it in Hold orders`;
-        if (onNotify) onNotify("success", msg);
-        else toast.success(msg);
+        notify("success", `Bill #${order.orderNumber} sent to kitchen. Find it in Hold orders`);
       }
-      onDone();
+      if (opts?.stay) setAutoOver(true);
+      else onDone();
     } catch (err) {
+      setAutoOver(true);
       toast.error(err instanceof ApiError ? err.message : "Could not send to kitchen");
     }
   };
@@ -514,17 +552,6 @@ export function CheckoutPanel({
       const printed = await openKotPrint(order.id, branchId);
       if (printed) toast.success("KOT sent to printer");
       else toast.error(err instanceof ApiError ? err.message : "Could not print KOT");
-    }
-  };
-
-  const handleToggleAlreadyPaid = (checked: boolean) => {
-    setAlreadyPaid(checked);
-    if (checked) {
-      if (payMode === "PART" || payMode === "CREDIT") setPayMode("SINGLE");
-      setPartAmountText("");
-      if (!reference.trim()) setReference("Already received");
-    } else if (reference === "Already received") {
-      setReference("");
     }
   };
 
@@ -647,77 +674,78 @@ export function CheckoutPanel({
           setPartAmountText("");
           setCreditOverridePin("");
           if (result.settlement.fullyPaid) {
-            setCompleted(result);
-            void printCompletedBill(result);
             const paidLabel =
               result.payments?.length
                 ? formatPaymentSplitSummary(result.payments)
                 : creditMode
                   ? "CREDIT"
                   : method;
-            publishDisplay({ kind: "paid", total: Number(result.totalAmount), method: paidLabel });
-            playPaymentReceived(formatCurrency(result.totalAmount));
-            toast.success(alreadyPaid ? "Marked as paid" : "Payment recorded");
+            void finishPaid(result, paidLabel);
           } else {
             setPayMode("SINGLE");
+            setAutoOver(true);
             toast.success(
               `Part payment of ${formatCurrency(result.settlement.amountPaid)} recorded — ${formatCurrency(result.settlement.balanceDue)} still due`,
             );
           }
         },
-        onError: (err) => toast.error(err instanceof ApiError ? err.message : "Checkout failed"),
+        onError: (err) => {
+          setAutoOver(true);
+          toast.error(err instanceof ApiError ? err.message : "Checkout failed");
+        },
       },
     );
   };
 
-  if (completed) {
-    const isComp = completed.isComplimentary;
-    const paymentMethods =
-      completed.payments && completed.payments.length > 0
-        ? formatPaymentSplitSummary(completed.payments)
-        : isComp
-          ? "Complimentary"
-          : formatPaymentMethodLabel(creditMode ? "CREDIT" : method);
+  // Auto-run: the POS screen already chose the action (Print bill, Send to kitchen ...).
+  useEffect(() => {
+    const run = intent?.autoRun;
+    if (!run || autoStarted.current || autoOver || !bill || repricing) return;
+    if (run === "pay") {
+      if (!canCompletePayment) return;
+      autoStarted.current = true;
+      handleCheckout();
+      return;
+    }
+    autoStarted.current = true;
+    if (run === "printUnpaid") {
+      void handlePrintUnpaidBill().then((ok) => {
+        if (ok) onDone();
+        else setAutoOver(true);
+      });
+    } else if (run === "sendKitchen") {
+      void handleSendToKitchen();
+    } else {
+      void handleSendToKitchen({ stay: true });
+    }
+  });
+
+  // If the automatic step cannot finish, show the normal bill screen instead of waiting forever.
+  useEffect(() => {
+    if (!intent?.autoRun || autoOver) return;
+    const t = setTimeout(() => setAutoOver(true), 8000);
+    return () => clearTimeout(t);
+  }, [intent?.autoRun, autoOver]);
+
+  if (finishing || (intent?.autoRun && !autoOver)) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-border bg-card p-6 text-center">
         <StatusNote note={note} onClear={clearNote} className="w-full text-start" />
-        <CheckCircle2 className="h-11 w-11 text-success" />
-        <p className="text-lg font-semibold text-foreground">
-          {isComp ? "Marked as complimentary" : alreadyPaid ? "Marked as paid" : "Payment recorded"}
-        </p>
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
         <p className="text-sm text-muted-foreground">
-          Bill #{order.orderNumber} · {formatCurrency(completed.totalAmount)} · {paymentMethods}
+          {finishing
+            ? "Printing the bill…"
+            : intent?.autoRun === "pay"
+              ? "Saving payment…"
+              : intent?.autoRun === "printUnpaid"
+                ? "Printing the bill…"
+                : "Sending to the kitchen…"}
         </p>
-        {isComp && completed.complimentaryReason && (
-          <p className="text-xs text-muted-foreground">
-            Reason: {completed.complimentaryReason}
-            {completed.complimentaryValue ? ` (original ${formatCurrency(completed.complimentaryValue)})` : ""}
-          </p>
-        )}
-        {billPrinted && (
-          <span className="rounded-full bg-success/10 px-3 py-1 text-xs font-medium text-success">
-            Bill sent to the printer
-          </span>
-        )}
-        <div className="mt-3 flex flex-wrap justify-center gap-2">
-          <Button className="h-11 px-6" onClick={onDone}>
-            New order
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11"
-            onClick={() => void printReceipt(completed.id)}
-          >
-            <Printer className="me-1.5 h-4 w-4" />
-            Reprint bill
-          </Button>
-        </div>
       </div>
     );
   }
 
-  if (order.status === "CANCELLED" || (order.status === "PAID" && !completed)) {
+  if (order.status === "CANCELLED" || order.status === "PAID") {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 rounded-2xl border border-border bg-card p-6 text-center">
         <StatusNote note={note} onClear={clearNote} className="w-full text-start" />
@@ -751,19 +779,19 @@ export function CheckoutPanel({
 
   const completeButtonText = checkout.isPending
     ? "Processing…"
-    : alreadyPaid && !splitMode
-      ? "Mark as paid"
+    : !payNow
+      ? `Print bill · ${formatCurrency(remainingDue)}`
       : creditMode
-        ? `Charge credit · ${formatCurrency(remainingDue)}`
+        ? `Print bill · Credit ${formatCurrency(remainingDue)}`
         : splitMode
           ? splitAnalysis.totalCashChange > 0
-            ? `Complete payment · change ${formatCurrency(splitAnalysis.totalCashChange)}`
-            : `Complete payment · ${formatCurrency(remainingDue)}`
+            ? `Print bill · change ${formatCurrency(splitAnalysis.totalCashChange)}`
+            : `Print bill · ${formatCurrency(remainingDue)}`
           : partPaymentMode
             ? `Record partial payment · ${formatCurrency(plan.applied)}`
             : plan.change > 0
-              ? `Complete payment · change ${formatCurrency(plan.change)}`
-              : `Complete payment · ${formatCurrency(remainingDue)}`;
+              ? `Print bill · change ${formatCurrency(plan.change)}`
+              : `Print bill · ${formatCurrency(remainingDue)}`;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3">
@@ -818,9 +846,7 @@ export function CheckoutPanel({
           open={complimentaryOpen}
           onOpenChange={setComplimentaryOpen}
           onConfirmed={(result) => {
-            setCompleted(result);
-            publishDisplay({ kind: "paid", total: 0, method: "COMPLIMENTARY" });
-            toast.success(`Bill #${order.orderNumber} marked as complimentary`);
+            void finishPaid(result, "Complimentary");
           }}
         />
       </div>
@@ -982,11 +1008,11 @@ export function CheckoutPanel({
               </label>
               <label className={cn("flex items-center gap-2 text-sm font-medium", complimentaryOpen ? "cursor-not-allowed opacity-50" : "cursor-pointer")}>
                 <Checkbox
-                  checked={alreadyPaid}
-                  disabled={complimentaryOpen || order.status !== "OPEN" || remainingDue <= 0}
-                  onCheckedChange={(checked) => handleToggleAlreadyPaid(Boolean(checked))}
+                  checked={payNow}
+                  disabled={complimentaryOpen || order.status !== "OPEN"}
+                  onCheckedChange={(checked) => setPayNow(Boolean(checked))}
                 />
-                <span>Paid (already received)</span>
+                <span>Paid</span>
               </label>
             </div>
             <span className="text-base font-bold tabular-nums text-foreground">
@@ -1097,6 +1123,25 @@ export function CheckoutPanel({
                       >
                         <span>Split payment: cash + UPI + card</span>
                       </button>
+                      <div className="my-1 border-t border-border" />
+                      <p className="px-3 pb-1 pt-0.5 text-[10px] font-semibold tracking-wide text-muted-foreground">
+                        OTHER METHODS
+                      </p>
+                      {(["WALLET", "BANK_TRANSFER", "OTHER"] as PaymentMethodDto[]).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setMoreOpen(false);
+                            setPayMode("SINGLE");
+                            handleSelectMethod(k);
+                          }}
+                          className="flex w-full items-center rounded-lg px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-secondary"
+                        >
+                          {formatPaymentMethodLabel(k)}
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1677,28 +1722,9 @@ export function CheckoutPanel({
             </div>
           )}
 
-          {/* 4. Big Complete payment button + 5. Bottom 4 buttons */}
+          {/* 4. Buttons, then the big Print bill button */}
           <div className="mt-auto flex flex-col gap-2.5 border-t border-border pt-3">
-            <Button
-              className="h-12 w-full text-base font-semibold"
-              disabled={!canCompletePayment}
-              onClick={handleCheckout}
-            >
-              {completeButtonText}
-            </Button>
-
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-10 flex-1 whitespace-nowrap px-2.5 text-xs"
-                disabled={!branchId || printUsb.isPending}
-                onClick={() => void handlePrintUnpaidBill()}
-              >
-                <Printer className="me-1 h-3.5 w-3.5 shrink-0" />
-                <span>Print bill</span>
-              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -1735,6 +1761,15 @@ export function CheckoutPanel({
                 <span>Split bill</span>
               </Button>
             </div>
+
+            <Button
+              className="h-12 w-full text-base font-semibold"
+              disabled={payNow ? !canCompletePayment : !branchId || printUsb.isPending}
+              onClick={payNow ? handleCheckout : () => void handlePrintUnpaidThenDone()}
+            >
+              <Printer className="me-2 h-4 w-4" />
+              {completeButtonText}
+            </Button>
           </div>
         </div>
       </div>
